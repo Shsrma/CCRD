@@ -1,256 +1,85 @@
-"""
-Transaction scoring and history API endpoints for CCRD Real-Time Fraud Intelligence Platform.
-Implements POST /score, GET /, GET /{id_or_ref}, and legacy POST /predict.
-"""
+"""Transaction scoring and history. Every query is limited to the caller's organization."""
 
-import json
-from typing import Optional, List
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+import re
+
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.orm import Session
 
-from app.core.config import get_settings
-from app.core.logger import logger
+from app.api.dependencies import TenantContext, require_permission
+from app.core.errors import ApiError
+from app.core.permissions import Permission
 from app.database.engine import get_db
-from app.models import User, Transaction, FraudPrediction, Alert, Organization
-from app.api.dependencies import (
-    get_current_user,
-    get_current_user_optional,
-    get_tenant_context,
-    TenantContext,
-    get_or_create_default_org,
-)
+from app.fraud_engine import FraudDecisionEngine
+from app.models import Transaction
 from app.schemas import (
-    TransactionInput,
-    PredictionResponse,
     B2BTransaction,
-    TransactionScoreResponse,
-    TransactionDetailResponse,
     PaginatedTransactionsResponse,
-    RiskLevel,
     RecommendedAction,
+    RiskLevel,
+    TransactionDetailResponse,
+    TransactionInput,
+    TransactionScoreResponse,
 )
-from backend.app.fraud_engine import FraudDecisionEngine
-from app.ml import ModelPredictor, preprocess_input
+from app.services.scoring import score_and_record
 
-settings = get_settings()
 router = APIRouter()
 
-# Initialize Fraud Decision Engine (loads product ML pipeline & rules)
-fraud_engine = FraudDecisionEngine()
+_can_read = require_permission(Permission.TX_READ)
+_can_score = require_permission(Permission.TX_SCORE)
 
-# Initialize Legacy ML model if available
-try:
-    legacy_predictor = ModelPredictor(settings.model_path, settings.scaler_path)
-except Exception:
-    legacy_predictor = None
+_MAX_SQL_INTEGER = 2**31 - 1
 
 
-# ============================================================================
-# REAL-TIME FRAUD SCORING (B2B SaaS Core)
-# ============================================================================
+def get_fraud_engine(request: Request) -> FraudDecisionEngine:
+    return request.app.state.fraud_engine
 
-@router.post(
-    "/score",
-    response_model=TransactionScoreResponse,
-    status_code=status.HTTP_200_OK,
-    summary="Score B2B Transaction Risk in Real Time",
-    description="Evaluates a financial transaction in real-time through deterministic rules and calibrated ML inference."
-)
+
+@router.post("/score", response_model=TransactionScoreResponse)
 def score_transaction(
     tx: B2BTransaction,
-    current_user: Optional[User] = Depends(get_current_user_optional),
-    context: TenantContext = Depends(get_tenant_context),
+    context: TenantContext = Depends(_can_score),
+    engine: FraudDecisionEngine = Depends(get_fraud_engine),
     db: Session = Depends(get_db),
 ):
+    """Score a transaction with the tenant's rules and the ML model, and store the decision.
+
+    `transaction_reference` is an idempotency key within the organization. Repeating an identical
+    request returns the original decision; reusing the reference for different data returns 409.
     """
-    10-step real-time fraud scoring pipeline with multi-tenant isolation:
-    1. Input validation & normalization (Pydantic v2)
-    2. Tenant resolution & threshold configuration
-    3. Idempotency check on transaction_reference
-    4. Rules engine execution
-    5. Calibrated ML inference
-    6. Composite risk scoring
-    7. Decision thresholds application (using tenant-specific thresholds)
-    8. Reason codes generation
-    9. Transaction & Prediction persistence with tenant isolation
-    10. Alert dispatch for suspicious authorizations
-    """
-    # Resolve active tenant and user safely against direct Python test calls
-    user = current_user if isinstance(current_user, User) else None
-    ctx = context if isinstance(context, TenantContext) else None
+    return score_and_record(db, engine, context, tx)
 
-    if ctx is not None:
-        org_id = ctx.organization.id if ctx.organization else None
-        user_id = ctx.user.id if ctx.user else (user.id if user else None)
-        low_th = ctx.low_threshold
-        high_th = ctx.high_threshold
-    elif user is not None:
-        org_id = user.organization_id
-        user_id = user.id
-        low_th = fraud_engine.low_threshold
-        high_th = fraud_engine.high_threshold
-    else:
-        user_id = None
-        org_id = None
-        low_th = fraud_engine.low_threshold
-        high_th = fraud_engine.high_threshold
 
-    if org_id is None:
-        default_org = get_or_create_default_org(db)
-        org_id = default_org.id
-
-    # Idempotency check: if transaction_reference was already scored, return existing prediction
-    existing_tx = db.query(Transaction).filter(
-        Transaction.transaction_reference == tx.transaction_reference
-    ).first()
-
-    if existing_tx and existing_tx.risk_score is not None:
-        logger.info(f"Idempotent response returned for transaction {tx.transaction_reference}")
-        try:
-            reason_codes = json.loads(existing_tx.reason_codes) if existing_tx.reason_codes else []
-            triggered_rules = json.loads(existing_tx.triggered_rules) if existing_tx.triggered_rules else []
-        except Exception:
-            reason_codes = []
-            triggered_rules = []
-
-        return TransactionScoreResponse(
-            transaction_reference=existing_tx.transaction_reference,
-            risk_score=float(existing_tx.risk_score),
-            risk_level=RiskLevel(existing_tx.risk_level),
-            recommended_action=RecommendedAction(existing_tx.recommended_action),
-            reason_codes=reason_codes,
-            triggered_rules=triggered_rules,
-            model_version=existing_tx.model_version or fraud_engine.version,
-            is_synthetic_evaluation=True,
-        )
-
-    # Execute evaluation through Fraud Decision Engine using tenant thresholds
-    decision = fraud_engine.evaluate_transaction(
-        tx=tx,
-        low_threshold=low_th,
-        high_threshold=high_th,
-    )
-
-    # Persist transaction record
-    risk_level_str = decision.risk_level.value if hasattr(decision.risk_level, "value") else str(decision.risk_level)
-    action_str = decision.recommended_action.value if hasattr(decision.recommended_action, "value") else str(decision.recommended_action)
-
-    new_tx = Transaction(
-        transaction_reference=tx.transaction_reference,
-        organization_id=org_id,
-        amount=tx.amount,
-        currency=tx.currency,
-        merchant_category=tx.merchant_category,
-        transaction_hour=tx.transaction_hour,
-        country=tx.country,
-        customer_age_days=tx.customer_age_days,
-        transactions_last_hour=tx.transactions_last_hour,
-        average_transaction_amount=tx.average_transaction_amount,
-        failed_transactions_last_day=tx.failed_transactions_last_day,
-        device_trust_score=tx.device_trust_score,
-        risk_score=decision.risk_score,
-        risk_level=risk_level_str,
-        recommended_action=action_str,
-        reason_codes=json.dumps(decision.reason_codes),
-        triggered_rules=json.dumps(decision.triggered_rules),
-        model_version=decision.model_version,
-        created_by=user_id,
-    )
-
+def _choice(enum_type: type[RiskLevel] | type[RecommendedAction], value: str, field: str) -> str:
+    """Case-insensitive filter value, rejected when unknown instead of matching nothing."""
     try:
-        db.add(new_tx)
-        db.commit()
-        db.refresh(new_tx)
+        return enum_type(value.upper()).value
+    except ValueError:
+        valid = [member.value for member in enum_type]
+        raise ApiError(400, f"Invalid {field}. Valid options: {valid}", "invalid_filter") from None
 
-        # Persist immutable prediction audit record
-        prediction_record = FraudPrediction(
-            transaction_id=new_tx.id,
-            transaction_reference=tx.transaction_reference,
-            organization_id=org_id,
-            risk_score=decision.risk_score,
-            risk_level=risk_level_str,
-            recommended_action=action_str,
-            reason_codes=json.dumps(decision.reason_codes),
-            triggered_rules=json.dumps(decision.triggered_rules),
-            model_version=decision.model_version,
+
+def _list(
+    db: Session,
+    context: TenantContext,
+    skip: int,
+    limit: int,
+    risk_level: str | None = None,
+    action: str | None = None,
+) -> PaginatedTransactionsResponse:
+    query = db.query(Transaction).filter(Transaction.organization_id == context.tenant_id)
+    if risk_level:
+        query = query.filter(Transaction.risk_level == _choice(RiskLevel, risk_level, "risk_level"))
+    if action:
+        query = query.filter(
+            Transaction.recommended_action == _choice(RecommendedAction, action, "action")
         )
-        db.add(prediction_record)
-
-        # Trigger alert if transaction requires REVIEW or DECLINE
-        if action_str in ["REVIEW", "DECLINE"]:
-            alert_severity = "HIGH" if action_str == "DECLINE" else "MEDIUM"
-            alert = Alert(
-                transaction_id=new_tx.id,
-                transaction_reference=tx.transaction_reference,
-                organization_id=org_id,
-                fraud_score=decision.risk_score,
-                threshold=low_th,
-                severity=alert_severity,
-                alert_status="pending",
-            )
-            db.add(alert)
-            logger.warning(
-                f"Fraud alert triggered for tx {tx.transaction_reference} | "
-                f"Action: {action_str} | Score: {decision.risk_score:.4f}"
-            )
-
-        db.commit()
-        return decision
-
-    except Exception as e:
-        db.rollback()
-        logger.error(f"Failed to persist transaction scoring: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to record transaction evaluation"
-        ) from e
-
-
-# ============================================================================
-# TRANSACTION HISTORY & RETRIEVAL (Tenant Isolated)
-# ============================================================================
-
-@router.get(
-    "",
-    response_model=PaginatedTransactionsResponse,
-    summary="List scored transactions with filtering and pagination"
-)
-def list_transactions(
-    skip: int = 0,
-    limit: int = 50,
-    risk_level: Optional[str] = None,
-    action: Optional[str] = None,
-    current_user: Optional[User] = Depends(get_current_user_optional),
-    context: TenantContext = Depends(get_tenant_context),
-    db: Session = Depends(get_db),
-):
-    """Retrieve paginated list of transactions with strict tenant data isolation."""
-    query = db.query(Transaction)
-
-    # Multi-tenant isolation: resolve tenant id safely
-    user = current_user if isinstance(current_user, User) else None
-    ctx = context if isinstance(context, TenantContext) else None
-
-    org_id = None
-    role = "analyst"
-    if ctx is not None:
-        role = ctx.role
-        org_id = ctx.organization.id if ctx.organization else None
-    elif user is not None:
-        role = user.role
-        org_id = user.organization_id
-
-    if role != "superadmin" and org_id is not None:
-        query = query.filter((Transaction.organization_id == org_id) | (Transaction.organization_id.is_(None)))
-
-    if risk_level and isinstance(risk_level, str):
-        query = query.filter(Transaction.risk_level == risk_level.upper())
-    if action and isinstance(action, str):
-        query = query.filter(Transaction.recommended_action == action.upper())
-
     total = query.count()
-    records = query.order_by(Transaction.created_at.desc()).offset(skip).limit(limit).all()
-
+    records = (
+        query.order_by(Transaction.created_at.desc(), Transaction.id.desc())
+        .offset(skip)
+        .limit(limit)
+        .all()
+    )
     return PaginatedTransactionsResponse(
         total=total,
         skip=skip,
@@ -259,91 +88,51 @@ def list_transactions(
     )
 
 
-@router.get(
-    "/{reference_or_id}",
-    response_model=TransactionDetailResponse,
-    summary="Get single transaction by ID or reference"
-)
+@router.get("", response_model=PaginatedTransactionsResponse)
+def list_transactions(
+    skip: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=1000),
+    risk_level: str | None = None,
+    action: str | None = None,
+    context: TenantContext = Depends(_can_read),
+    db: Session = Depends(get_db),
+):
+    """List scored transactions, newest first. `total` counts every match, not just this page."""
+    return _list(db, context, skip, limit, risk_level, action)
+
+
+# Fixed paths must be declared before "/{reference_or_id}", which would otherwise capture them.
+@router.get("/history", response_model=PaginatedTransactionsResponse, deprecated=True)
+def get_legacy_transaction_history(
+    skip: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=1000),
+    context: TenantContext = Depends(_can_read),
+    db: Session = Depends(get_db),
+):
+    """Deprecated alias of `GET /api/v1/transactions`."""
+    return _list(db, context, skip, limit)
+
+
+@router.post("/predict", deprecated=True)
+def predict_legacy_transaction(_: TransactionInput, __: TenantContext = Depends(_can_score)):
+    """Retired. The PCA model behind it was never part of this project; use `/score`."""
+    raise ApiError(
+        410, "This endpoint is retired. Use POST /api/v1/transactions/score", "endpoint_retired"
+    )
+
+
+@router.get("/{reference_or_id}", response_model=TransactionDetailResponse)
 def get_transaction(
     reference_or_id: str,
-    current_user: Optional[User] = Depends(get_current_user_optional),
-    context: TenantContext = Depends(get_tenant_context),
+    context: TenantContext = Depends(_can_read),
     db: Session = Depends(get_db),
 ):
-    """Retrieve details of a single transaction by integer ID or string reference with tenant isolation."""
-    query = db.query(Transaction)
-    if reference_or_id.isdigit():
-        tx = query.filter(Transaction.id == int(reference_or_id)).first()
-    else:
-        tx = query.filter(Transaction.transaction_reference == reference_or_id).first()
-
-    if not tx:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Transaction '{reference_or_id}' not found"
-        )
-
-    # Multi-tenant access check
-    user = current_user if isinstance(current_user, User) else None
-    ctx = context if isinstance(context, TenantContext) else None
-
-    org_id = ctx.organization.id if ctx and ctx.organization else (user.organization_id if user else None)
-    role = ctx.role if ctx else (user.role if user else "analyst")
-    if role != "superadmin" and org_id is not None and tx.organization_id is not None and tx.organization_id != org_id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Access denied: transaction belongs to another organization"
-        )
-
-    return TransactionDetailResponse.model_validate(tx)
-
-
-# ============================================================================
-# LEGACY ENDPOINTS (Backwards Compatibility)
-# ============================================================================
-
-@router.post("/predict", response_model=PredictionResponse, deprecated=True)
-def predict_legacy_transaction(
-    data: TransactionInput,
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    """Legacy PCA prediction endpoint."""
-    if legacy_predictor is None:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Legacy PCA ML model not available; please use /api/v1/transactions/score"
-        )
-
-    features = preprocess_input(data.amount, data.timestamp, data.features)
-    prob = legacy_predictor.predict(features)
-    prediction = 1 if prob > settings.fraud_threshold else 0
-
-    tx = Transaction(
-        amount=data.amount,
-        timestamp=data.timestamp,
-        features=str(data.features),
-        fraud_prediction=prediction,
-        fraud_probability=float(prob),
-        created_by=current_user.id,
-    )
-    db.add(tx)
-    db.commit()
-    db.refresh(tx)
-
-    return PredictionResponse(
-        transaction_id=tx.id,
-        fraud_prediction=prediction,
-        probability=float(prob),
-    )
-
-
-@router.get("/history", deprecated=True)
-def get_legacy_transaction_history(
-    skip: int = 0,
-    limit: int = 100,
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    """Legacy transaction history endpoint."""
-    return list_transactions(skip=skip, limit=limit, current_user=current_user, db=db)
+    """Get one transaction by merchant reference, or by numeric id if no reference matches."""
+    query = db.query(Transaction).filter(Transaction.organization_id == context.tenant_id)
+    tx = query.filter(Transaction.transaction_reference == reference_or_id).first()
+    if tx is None and re.fullmatch(r"[0-9]{1,10}", reference_or_id):
+        if int(reference_or_id) <= _MAX_SQL_INTEGER:
+            tx = query.filter(Transaction.id == int(reference_or_id)).first()
+    if tx is None:
+        raise ApiError(404, "Transaction not found", "not_found")
+    return tx

@@ -1,221 +1,235 @@
-"""
-Organization and API Key management routes for B2B Multi-Tenant SaaS.
-Supports tenant provisioning, threshold customization, and programmatic API key generation.
-"""
+"""Organizations, tenant configuration, members and API keys."""
 
-from typing import List, Optional
-import json
-from fastapi import APIRouter, Depends, HTTPException, status
+from typing import List
+
+from fastapi import APIRouter, Depends, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.api.dependencies import (
+    TenantContext,
+    require_permission,
+    require_platform_permission,
+)
+from app.core.errors import ApiError
+from app.core.logger import logger
+from app.core.permissions import Permission
+from app.core.security import generate_api_key, hash_password
 from app.database.engine import get_db
-from app.models import Organization, TenantConfig, ApiKey, User
-from app.api.dependencies import get_tenant_context, TenantContext, require_roles
-from app.core.security import generate_api_key
+from app.models import ApiKey, Organization, User
 from app.schemas import (
+    ApiKeyCreate,
+    ApiKeyCreatedResponse,
+    ApiKeyResponse,
+    MemberCreate,
+    MemberUpdate,
     OrganizationCreate,
     OrganizationResponse,
-    TenantConfigUpdate,
     TenantConfigResponse,
-    ApiKeyCreate,
-    ApiKeyResponse,
-    ApiKeyCreatedResponse,
+    TenantConfigUpdate,
+    UserResponse,
 )
-from app.core.logger import logger
+from app.services.tenants import provision_organization
 
 router = APIRouter()
 
+_can_create_org = require_platform_permission(Permission.ORG_CREATE)
+_can_manage_keys = require_permission(Permission.API_KEY_MANAGE)
+_can_manage_users = require_permission(Permission.USER_MANAGE)
 
-@router.post(
-    "",
-    response_model=OrganizationResponse,
-    status_code=status.HTTP_201_CREATED,
-    summary="Register a new B2B Merchant/Organization",
-)
+
+# --- Organizations -------------------------------------------------------------------------------
+
+
+@router.post("", response_model=OrganizationResponse, status_code=status.HTTP_201_CREATED)
 def create_organization(
     org_in: OrganizationCreate,
+    user: User = Depends(_can_create_org),
     db: Session = Depends(get_db),
 ):
-    """Provisions a new tenant organization with isolated schema and default config."""
-    existing = db.query(Organization).filter(Organization.slug == org_in.slug).first()
-    if existing:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Organization slug '{org_in.slug}' already exists",
-        )
-
-    org = Organization(
-        name=org_in.name,
-        slug=org_in.slug,
-        plan=org_in.plan or "standard",
-        is_active=True,
-    )
-    db.add(org)
-    db.flush()
-
-    config = TenantConfig(
-        organization_id=org.id,
-        low_threshold=0.30,
-        high_threshold=0.70,
-        rules_config="{}",
-    )
-    db.add(config)
-    db.commit()
-    db.refresh(org)
-
-    logger.info(f"Provisioned new organization: {org.name} ({org.slug})")
+    """Provision an organization with default configuration. Superadmin only."""
+    try:
+        org = provision_organization(db, org_in.name, org_in.slug, org_in.plan)
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise ApiError(
+            400, f"Organization slug '{org_in.slug}' already exists", "slug_taken"
+        ) from exc
+    logger.info("Organization id=%s created by user id=%s", org.id, user.id)
     return org
 
 
-@router.get(
-    "/me",
-    response_model=OrganizationResponse,
-    summary="Get current organization details",
-)
+@router.get("", response_model=List[OrganizationResponse])
+def list_organizations(_: User = Depends(_can_create_org), db: Session = Depends(get_db)):
+    """List every organization, to choose an X-Organization-Id from. Superadmin only."""
+    return db.query(Organization).order_by(Organization.id).all()
+
+
+@router.get("/me", response_model=OrganizationResponse)
 def get_current_organization(
-    context: TenantContext = Depends(get_tenant_context),
+    context: TenantContext = Depends(require_permission(Permission.ORG_READ)),
 ):
-    """Returns the caller's active tenant organization profile."""
     return context.organization
 
 
-@router.get(
-    "/me/config",
-    response_model=TenantConfigResponse,
-    summary="Get tenant fraud risk thresholds and rules config",
-)
+# --- Configuration -------------------------------------------------------------------------------
+
+
+@router.get("/me/config", response_model=TenantConfigResponse)
 def get_tenant_configuration(
-    context: TenantContext = Depends(get_tenant_context),
-    db: Session = Depends(get_db),
+    context: TenantContext = Depends(require_permission(Permission.CONFIG_READ)),
 ):
-    """Returns active thresholds (low/high) and rule settings for the caller's organization."""
-    config = db.query(TenantConfig).filter(TenantConfig.organization_id == context.organization.id).first()
-    if not config:
-        config = TenantConfig(
-            organization_id=context.organization.id,
-            low_threshold=0.30,
-            high_threshold=0.70,
-            rules_config="{}",
-        )
-        db.add(config)
-        db.commit()
-        db.refresh(config)
-    return config
+    """The organization's decision thresholds and rule parameters."""
+    return context.config
 
 
-@router.put(
-    "/me/config",
-    response_model=TenantConfigResponse,
-    summary="Update tenant fraud risk thresholds and rules config",
-)
+@router.put("/me/config", response_model=TenantConfigResponse)
 def update_tenant_configuration(
     cfg_in: TenantConfigUpdate,
-    context: TenantContext = Depends(get_tenant_context),
+    context: TenantContext = Depends(require_permission(Permission.CONFIG_WRITE)),
     db: Session = Depends(get_db),
 ):
-    """Allows tenant administrators to customize fraud detection thresholds and rules."""
-    config = db.query(TenantConfig).filter(TenantConfig.organization_id == context.organization.id).first()
-    if not config:
-        config = TenantConfig(organization_id=context.organization.id)
-        db.add(config)
+    """Update the fields that were sent. Invalid configuration is rejected before it is stored."""
+    config = context.config
+    changes = cfg_in.model_dump(exclude_unset=True)
+    # Only the webhook can be cleared with null; the other columns are required.
+    changes = {k: v for k, v in changes.items() if v is not None or k == "webhook_url"}
 
-    if cfg_in.low_threshold is not None:
-        config.low_threshold = cfg_in.low_threshold
-    if cfg_in.high_threshold is not None:
-        config.high_threshold = cfg_in.high_threshold
-    if cfg_in.rules_config is not None:
-        config.rules_config = cfg_in.rules_config
-    if cfg_in.webhook_url is not None:
-        config.webhook_url = cfg_in.webhook_url
+    low = changes.get("low_threshold", config.low_threshold)
+    high = changes.get("high_threshold", config.high_threshold)
+    if low >= high:
+        raise ApiError(
+            422, "low_threshold must be lower than high_threshold", "invalid_thresholds"
+        )
 
+    for name, value in changes.items():
+        setattr(config, name, value)
     db.commit()
     db.refresh(config)
-    logger.info(f"Updated fraud config for organization {context.organization.slug}")
+    logger.info("Configuration of organization id=%s updated", context.tenant_id)
     return config
+
+
+# --- Members -------------------------------------------------------------------------------------
+
+
+@router.get("/me/users", response_model=List[UserResponse])
+def list_members(
+    context: TenantContext = Depends(_can_manage_users), db: Session = Depends(get_db)
+):
+    return db.query(User).filter(User.organization_id == context.tenant_id).order_by(User.id).all()
+
+
+@router.post("/me/users", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
+def add_member(
+    member: MemberCreate,
+    context: TenantContext = Depends(_can_manage_users),
+    db: Session = Depends(get_db),
+):
+    """Create a user inside the caller's organization."""
+    user = User(
+        username=member.username,
+        email=member.email,
+        hashed_password=hash_password(member.password),
+        role=member.role.value,
+        organization_id=context.tenant_id,
+    )
+    db.add(user)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise ApiError(400, "Username already exists", "username_taken") from exc
+    logger.info("User id=%s added to organization id=%s", user.id, context.tenant_id)
+    return user
+
+
+@router.patch("/me/users/{user_id}", response_model=UserResponse)
+def update_member(
+    user_id: int,
+    changes: MemberUpdate,
+    context: TenantContext = Depends(_can_manage_users),
+    db: Session = Depends(get_db),
+):
+    """Change a member's role or active state, and end their current sessions."""
+    member = (
+        db.query(User)
+        .filter(User.id == user_id, User.organization_id == context.tenant_id)
+        .first()
+    )
+    if member is None or member.role == "superadmin":
+        raise ApiError(404, "User not found", "not_found")
+    if context.user is not None and member.id == context.user.id:
+        # Also guarantees that an organization always keeps at least one admin.
+        raise ApiError(400, "You cannot change your own role or status", "self_update")
+    if changes.role is not None:
+        member.role = changes.role.value
+    if changes.is_active is not None:
+        member.is_active = changes.is_active
+    member.token_version += 1
+    db.commit()
+    return member
+
+
+# --- API keys ------------------------------------------------------------------------------------
 
 
 @router.post(
-    "/me/api-keys",
-    response_model=ApiKeyCreatedResponse,
-    status_code=status.HTTP_201_CREATED,
-    summary="Generate a new B2B API Key for programmatic scoring",
+    "/me/api-keys", response_model=ApiKeyCreatedResponse, status_code=status.HTTP_201_CREATED
 )
 def create_tenant_api_key(
     key_in: ApiKeyCreate,
-    context: TenantContext = Depends(get_tenant_context),
+    context: TenantContext = Depends(_can_manage_keys),
     db: Session = Depends(get_db),
 ):
-    """
-    Generates a secure API Key for B2B backend integrations.
-    Returns the secret key once.
-    """
-    raw_key, prefix, hashed = generate_api_key(
-        name=key_in.key_name,
-        environment=key_in.environment or "live"
-    )
-
-    api_key_record = ApiKey(
-        organization_id=context.organization.id,
+    """Create an API key for programmatic scoring. The secret is returned only here."""
+    raw_key, prefix, hashed = generate_api_key(key_in.environment)
+    record = ApiKey(
+        organization_id=context.tenant_id,
         key_name=key_in.key_name,
         key_prefix=prefix,
         hashed_key=hashed,
-        is_active=True,
     )
-    db.add(api_key_record)
+    db.add(record)
     db.commit()
-    db.refresh(api_key_record)
-
-    logger.info(f"Created API Key '{key_in.key_name}' for org {context.organization.slug}")
-
+    logger.info("API key id=%s created for organization id=%s", record.id, context.tenant_id)
     return ApiKeyCreatedResponse(
-        id=api_key_record.id,
-        key_name=api_key_record.key_name,
+        id=record.id,
+        key_name=record.key_name,
         key_prefix=prefix,
         raw_key=raw_key,
-        created_at=api_key_record.created_at,
+        created_at=record.created_at,
     )
 
 
-@router.get(
-    "/me/api-keys",
-    response_model=List[ApiKeyResponse],
-    summary="List active API Keys for this organization",
-)
+@router.get("/me/api-keys", response_model=List[ApiKeyResponse])
 def list_tenant_api_keys(
-    context: TenantContext = Depends(get_tenant_context),
-    db: Session = Depends(get_db),
+    context: TenantContext = Depends(_can_manage_keys), db: Session = Depends(get_db)
 ):
-    """Lists masked API key identifiers and usage metadata for dashboard management."""
-    keys = db.query(ApiKey).filter(
-        ApiKey.organization_id == context.organization.id,
-        ApiKey.is_active == True,
-    ).order_by(ApiKey.created_at.desc()).all()
-    return keys
+    """List the active keys of the organization. Secrets are never returned."""
+    return (
+        db.query(ApiKey)
+        .filter(ApiKey.organization_id == context.tenant_id, ApiKey.is_active.is_(True))
+        .order_by(ApiKey.created_at.desc(), ApiKey.id.desc())
+        .all()
+    )
 
 
-@router.delete(
-    "/me/api-keys/{key_id}",
-    status_code=status.HTTP_204_NO_CONTENT,
-    summary="Revoke an API Key",
-)
+@router.delete("/me/api-keys/{key_id}", status_code=status.HTTP_204_NO_CONTENT)
 def revoke_tenant_api_key(
     key_id: int,
-    context: TenantContext = Depends(get_tenant_context),
+    context: TenantContext = Depends(_can_manage_keys),
     db: Session = Depends(get_db),
-):
-    """Immediately invalidates an API Key, rejecting future requests using it."""
-    key = db.query(ApiKey).filter(
-        ApiKey.id == key_id,
-        ApiKey.organization_id == context.organization.id,
-    ).first()
-
-    if not key:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="API Key not found",
-        )
-
+) -> None:
+    """Revoke a key immediately."""
+    key = (
+        db.query(ApiKey)
+        .filter(ApiKey.id == key_id, ApiKey.organization_id == context.tenant_id)
+        .first()
+    )
+    if key is None:
+        raise ApiError(404, "API key not found", "not_found")
     key.is_active = False
     db.commit()
-    logger.info(f"Revoked API Key {key_id} for org {context.organization.slug}")
-    return None
+    logger.info("API key id=%s revoked for organization id=%s", key_id, context.tenant_id)

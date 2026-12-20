@@ -1,13 +1,18 @@
 """
 Concrete deterministic fraud rules for CCRD Fraud Detection Platform.
+
+All amount thresholds are in USD and are compared with the transaction's USD equivalent.
 """
 
 from typing import Optional
-from backend.app.rules_engine.base import BaseRule, RuleResult
+from app.rules_engine.base import BaseRule, RuleResult
 
 
 class HighAmountRule(BaseRule):
     """Flags transactions that exceed an absolute ceiling or spike far above historical baseline."""
+
+    max_severity = "HIGH"
+    max_risk_boost = 0.35
 
     def __init__(
         self,
@@ -25,15 +30,18 @@ class HighAmountRule(BaseRule):
 
     @property
     def description(self) -> str:
-        return f"Transaction exceeds ${self.absolute_threshold:,.2f} or is {self.ratio_threshold}x higher than 30-day average."
+        return (
+            f"Transaction reaches ${self.absolute_threshold:,.2f} (USD equivalent) "
+            f"or {self.ratio_threshold:g}x the customer's 30-day average."
+        )
 
     def evaluate(self, transaction) -> Optional[RuleResult]:
         if not self.enabled:
             return None
 
-        amount = float(transaction.amount)
-        avg = float(transaction.average_transaction_amount)
-        ratio = amount / (avg + 1.0) if avg >= 0 else 0.0
+        amount = float(transaction.amount_usd)
+        avg = float(transaction.average_amount_usd)
+        ratio = amount / (avg + 1.0)
 
         if amount >= self.absolute_threshold:
             return RuleResult(
@@ -61,6 +69,9 @@ class HighAmountRule(BaseRule):
 class HighVelocityRule(BaseRule):
     """Flags rapid bursts of transaction attempts on the same card or account."""
 
+    max_severity = "HIGH"
+    max_risk_boost = 0.30
+
     def __init__(self, velocity_threshold: int = 5, enabled: bool = True):
         super().__init__(enabled=enabled)
         self.velocity_threshold = velocity_threshold
@@ -71,7 +82,7 @@ class HighVelocityRule(BaseRule):
 
     @property
     def description(self) -> str:
-        return f"More than {self.velocity_threshold} transactions attempted in trailing 60 minutes."
+        return f"{self.velocity_threshold} or more transactions attempted in trailing 60 minutes."
 
     def evaluate(self, transaction) -> Optional[RuleResult]:
         if not self.enabled:
@@ -93,6 +104,9 @@ class HighVelocityRule(BaseRule):
 class UnusualNightHourRule(BaseRule):
     """Flags large transactions occurring between 01:00 and 05:00 local time."""
 
+    max_severity = "MEDIUM"
+    max_risk_boost = 0.15
+
     def __init__(self, amount_threshold: float = 300.0, enabled: bool = True):
         super().__init__(enabled=enabled)
         self.amount_threshold = amount_threshold
@@ -111,7 +125,7 @@ class UnusualNightHourRule(BaseRule):
             return None
 
         hour = int(transaction.transaction_hour)
-        amount = float(transaction.amount)
+        amount = float(transaction.amount_usd)
 
         if hour in self.night_hours and amount >= self.amount_threshold:
             return RuleResult(
@@ -127,6 +141,9 @@ class UnusualNightHourRule(BaseRule):
 
 class MultipleFailedAttemptsRule(BaseRule):
     """Flags accounts with repeated recent authorization failures (card testing / credential stuffing)."""
+
+    max_severity = "HIGH"
+    max_risk_boost = 0.30
 
     def __init__(self, failure_threshold: int = 3, enabled: bool = True):
         super().__init__(enabled=enabled)
@@ -160,6 +177,9 @@ class MultipleFailedAttemptsRule(BaseRule):
 class UntrustedDeviceRule(BaseRule):
     """Flags transactions originating from low-reputation or unrecognized devices."""
 
+    max_severity = "HIGH"
+    max_risk_boost = 0.25
+
     def __init__(self, trust_threshold: float = 0.25, enabled: bool = True):
         super().__init__(enabled=enabled)
         self.trust_threshold = trust_threshold
@@ -190,7 +210,10 @@ class UntrustedDeviceRule(BaseRule):
 
 
 class NewAccountHighRiskCategoryRule(BaseRule):
-    """Flags newly created accounts (< 14 days) transacting in high-liquidity / high-risk categories."""
+    """Flags newly created accounts transacting in high-liquidity / high-risk categories."""
+
+    max_severity = "HIGH"
+    max_risk_boost = 0.25
 
     def __init__(self, max_age_days: int = 14, min_amount: float = 200.0, enabled: bool = True):
         super().__init__(enabled=enabled)
@@ -204,7 +227,10 @@ class NewAccountHighRiskCategoryRule(BaseRule):
 
     @property
     def description(self) -> str:
-        return "Account younger than 14 days purchasing in high-liquidity or high-risk category."
+        return (
+            f"Account at most {self.max_age_days} days old spending ${self.min_amount:,.2f} or more "
+            "in a high-liquidity category."
+        )
 
     def evaluate(self, transaction) -> Optional[RuleResult]:
         if not self.enabled:
@@ -212,7 +238,7 @@ class NewAccountHighRiskCategoryRule(BaseRule):
 
         age = int(transaction.customer_age_days)
         category = str(transaction.merchant_category).lower()
-        amount = float(transaction.amount)
+        amount = float(transaction.amount_usd)
 
         if age <= self.max_age_days and category in self.high_risk_categories and amount >= self.min_amount:
             return RuleResult(

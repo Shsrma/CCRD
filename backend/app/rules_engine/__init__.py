@@ -2,9 +2,9 @@
 Rules Engine package.
 """
 
-from backend.app.rules_engine.base import BaseRule, RuleResult
-from backend.app.rules_engine.engine import RulesEngine
-from backend.app.rules_engine.rules import (
+from app.rules_engine.base import BaseRule, RuleResult
+from app.rules_engine.engine import RulesEngine
+from app.rules_engine.rules import (
     HighAmountRule,
     HighVelocityRule,
     UnusualNightHourRule,

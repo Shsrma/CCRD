@@ -20,6 +20,10 @@ class RuleResult(BaseModel):
 class BaseRule(ABC):
     """Abstract base class for all fraud rules."""
 
+    # The strongest result this rule can produce, published through the model-info endpoint.
+    max_severity: str = "MEDIUM"
+    max_risk_boost: float = 0.0
+
     def __init__(self, enabled: bool = True):
         self.enabled = enabled
 
