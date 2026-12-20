@@ -36,19 +36,23 @@ __all__ = [
 # RETIRED PCA ENDPOINT
 # ============================================================================
 
+
 class TransactionInput(BaseModel):
     """Request body of the retired /predict endpoint."""
+
     model_config = ConfigDict(
         json_schema_extra={
             "example": {
                 "amount": 123.45,
                 "timestamp": 1704067200.0,
-                "features": [0.5, -0.3, 0.1, 0.2]
+                "features": [0.5, -0.3, 0.1, 0.2],
             }
         }
     )
 
-    amount: float = Field(..., gt=0, le=1_000_000, description="Transaction amount in currency units")
+    amount: float = Field(
+        ..., gt=0, le=1_000_000, description="Transaction amount in currency units"
+    )
     timestamp: float = Field(..., description="Unix timestamp of transaction")
     features: List[float] = Field(..., min_length=1, description="Feature vector for ML model")
 
@@ -57,8 +61,10 @@ class TransactionInput(BaseModel):
 # TRANSACTION SCHEMAS
 # ============================================================================
 
+
 class TransactionDetailResponse(BaseModel):
     """Detailed record of a persisted transaction."""
+
     model_config = ConfigDict(from_attributes=True)
 
     id: int
@@ -84,6 +90,7 @@ class TransactionDetailResponse(BaseModel):
 
 class PaginatedTransactionsResponse(BaseModel):
     """Paginated list of transactions."""
+
     total: int
     skip: int
     limit: int
@@ -93,6 +100,7 @@ class PaginatedTransactionsResponse(BaseModel):
 # ============================================================================
 # USER & AUTHENTICATION SCHEMAS
 # ============================================================================
+
 
 def _check_password(value: str) -> str:
     if len(value.encode("utf-8")) > BCRYPT_MAX_BYTES:
@@ -190,8 +198,10 @@ class OtpCode(BaseModel):
 # ALERT SCHEMAS
 # ============================================================================
 
+
 class AlertResponse(BaseModel):
     """Schema for fraud alert response."""
+
     model_config = ConfigDict(from_attributes=True)
 
     id: int
@@ -212,6 +222,7 @@ class AlertUpdate(BaseModel):
 # ============================================================================
 # SYSTEM, MODEL & SETTINGS SCHEMAS
 # ============================================================================
+
 
 class RuleInfo(BaseModel):
     name: str
@@ -287,6 +298,7 @@ class AnalyticsSummary(BaseModel):
 
 class OrganizationCreate(BaseModel):
     """Schema for tenant/merchant organization registration."""
+
     name: str = Field(..., min_length=2, max_length=100)
     slug: str = Field(..., min_length=2, max_length=100, pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$")
     plan: Literal["standard", "enterprise"] = "standard"
@@ -294,6 +306,7 @@ class OrganizationCreate(BaseModel):
 
 class OrganizationResponse(BaseModel):
     """Schema for organization details."""
+
     model_config = ConfigDict(from_attributes=True)
 
     id: int
@@ -314,6 +327,7 @@ class ProfileResponse(BaseModel):
 
 class TenantConfigUpdate(BaseModel):
     """Schema for updating tenant-specific thresholds and rules."""
+
     low_threshold: Optional[float] = Field(None, ge=0.0, le=1.0)
     high_threshold: Optional[float] = Field(None, ge=0.0, le=1.0)
     rules_config: Optional[str | Dict[str, Any]] = Field(
@@ -343,6 +357,7 @@ class TenantConfigUpdate(BaseModel):
 
 class TenantConfigResponse(BaseModel):
     """Schema for tenant fraud risk configuration."""
+
     model_config = ConfigDict(from_attributes=True)
 
     id: int
@@ -356,12 +371,14 @@ class TenantConfigResponse(BaseModel):
 
 class ApiKeyCreate(BaseModel):
     """Schema for requesting a new B2B API Key."""
+
     key_name: str = Field(default="Live Ingestion Key", min_length=1, max_length=100)
     environment: Literal["live", "test"] = "live"
 
 
 class ApiKeyResponse(BaseModel):
     """Masked API Key metadata for UI management."""
+
     model_config = ConfigDict(from_attributes=True)
 
     id: int
@@ -374,9 +391,11 @@ class ApiKeyResponse(BaseModel):
 
 class ApiKeyCreatedResponse(BaseModel):
     """Response returned once when an API Key is freshly minted."""
+
     id: int
     key_name: str
     key_prefix: str
-    raw_key: str = Field(..., description="Full secret API key. Store safely, will not be shown again.")
+    raw_key: str = Field(
+        ..., description="Full secret API key. Store safely, will not be shown again."
+    )
     created_at: datetime
-

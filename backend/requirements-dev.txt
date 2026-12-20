@@ -1,22 +1,13 @@
-# Development Dependencies
+# Development tools, on top of the runtime dependencies.
 -r requirements.txt
 
-# Testing
-pytest==7.4.3
-pytest-asyncio==0.21.1
-pytest-cov==4.1.0
-httpx==0.25.1  # Async HTTP client for testing
+pytest==9.2.0
+pytest-cov==7.1.0
+httpx==0.29.0
 
-# Code Quality
-black==23.12.0
-flake8==6.1.0
-isort==5.13.2
-mypy==1.7.1
-
-# Debugging
-ipython==8.17.2
-pdbpp==0.10.3
-
-# Documentation
-mkdocs==1.5.3
-mkdocs-material==9.5.2
+black==26.12.0
+flake8==7.5.0
+isort==9.0.2
+mypy==2.5.0
+pandas-stubs==3.1.2.261202
+pip-audit==2.10.1

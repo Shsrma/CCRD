@@ -5,6 +5,7 @@ All amount thresholds are in USD and are compared with the transaction's USD equ
 """
 
 from typing import Optional
+
 from app.rules_engine.base import BaseRule, RuleResult
 
 
@@ -15,10 +16,7 @@ class HighAmountRule(BaseRule):
     max_risk_boost = 0.35
 
     def __init__(
-        self,
-        absolute_threshold: float = 5000.0,
-        ratio_threshold: float = 8.0,
-        enabled: bool = True
+        self, absolute_threshold: float = 5000.0, ratio_threshold: float = 8.0, enabled: bool = True
     ):
         super().__init__(enabled=enabled)
         self.absolute_threshold = absolute_threshold
@@ -48,7 +46,8 @@ class HighAmountRule(BaseRule):
                 rule_name=self.name,
                 reason_code="RULE_ABSOLUTE_AMOUNT_EXCEEDED",
                 severity="HIGH",
-                description=f"Transaction amount ${amount:.2f} exceeds absolute threshold of ${self.absolute_threshold:.2f}",
+                description=f"Transaction amount ${amount:.2f} exceeds absolute threshold "
+                f"of ${self.absolute_threshold:.2f}",
                 risk_boost=0.35,
                 metadata={"amount": amount, "threshold": self.absolute_threshold},
             )
@@ -58,7 +57,8 @@ class HighAmountRule(BaseRule):
                 rule_name=self.name,
                 reason_code="RULE_AMOUNT_SPIKE_VS_BASELINE",
                 severity="MEDIUM",
-                description=f"Transaction amount ${amount:.2f} is {ratio:.1f}x customer's average ${avg:.2f}",
+                description=f"Transaction amount ${amount:.2f} is {ratio:.1f}x "
+                f"customer's average ${avg:.2f}",
                 risk_boost=0.25,
                 metadata={"amount": amount, "average": avg, "ratio": ratio},
             )
@@ -140,7 +140,7 @@ class UnusualNightHourRule(BaseRule):
 
 
 class MultipleFailedAttemptsRule(BaseRule):
-    """Flags accounts with repeated recent authorization failures (card testing / credential stuffing)."""
+    """Flags accounts with repeated recent authorization failures (card testing)."""
 
     max_severity = "HIGH"
     max_risk_boost = 0.30
@@ -169,7 +169,10 @@ class MultipleFailedAttemptsRule(BaseRule):
                 severity="HIGH",
                 description=f"Account has {fails} failed transactions in trailing 24 hours",
                 risk_boost=0.30,
-                metadata={"failed_transactions_last_day": fails, "threshold": self.failure_threshold},
+                metadata={
+                    "failed_transactions_last_day": fails,
+                    "threshold": self.failure_threshold,
+                },
             )
         return None
 
@@ -202,7 +205,8 @@ class UntrustedDeviceRule(BaseRule):
                 rule_name=self.name,
                 reason_code="RULE_LOW_DEVICE_TRUST",
                 severity="HIGH" if trust <= 0.10 else "MEDIUM",
-                description=f"Low device trust score: {trust:.2f} (threshold: {self.trust_threshold:.2f})",
+                description=f"Low device trust score: {trust:.2f} "
+                f"(threshold: {self.trust_threshold:.2f})",
                 risk_boost=0.25 if trust <= 0.10 else 0.15,
                 metadata={"device_trust_score": trust, "threshold": self.trust_threshold},
             )
@@ -228,8 +232,8 @@ class NewAccountHighRiskCategoryRule(BaseRule):
     @property
     def description(self) -> str:
         return (
-            f"Account at most {self.max_age_days} days old spending ${self.min_amount:,.2f} or more "
-            "in a high-liquidity category."
+            f"Account at most {self.max_age_days} days old spending at least "
+            f"${self.min_amount:,.2f} in a high-liquidity category."
         )
 
     def evaluate(self, transaction) -> Optional[RuleResult]:
@@ -240,12 +244,17 @@ class NewAccountHighRiskCategoryRule(BaseRule):
         category = str(transaction.merchant_category).lower()
         amount = float(transaction.amount_usd)
 
-        if age <= self.max_age_days and category in self.high_risk_categories and amount >= self.min_amount:
+        if (
+            age <= self.max_age_days
+            and category in self.high_risk_categories
+            and amount >= self.min_amount
+        ):
             return RuleResult(
                 rule_name=self.name,
                 reason_code="RULE_NEW_ACCOUNT_HIGH_RISK_SECTOR",
                 severity="HIGH",
-                description=f"New account ({age} days old) transacting ${amount:.2f} in high-risk '{category}'",
+                description=f"New account ({age} days old) transacting ${amount:.2f} "
+                f"in high-risk '{category}'",
                 risk_boost=0.25,
                 metadata={"customer_age_days": age, "category": category, "amount": amount},
             )

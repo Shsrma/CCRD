@@ -27,7 +27,9 @@ class TestSettings:
         with pytest.raises(ValidationError):
             Settings(_env_file=None)
 
-    @pytest.mark.parametrize("unsafe", [{"demo_mode": True}, {"debug": True}, {"cors_origins": "*"}])
+    @pytest.mark.parametrize(
+        "unsafe", [{"demo_mode": True}, {"debug": True}, {"cors_origins": "*"}]
+    )
     def test_production_refuses_unsafe_options(self, unsafe):
         options = {"secret_key": GOOD_KEY, "environment": "production", "_env_file": None}
         Settings(**options)

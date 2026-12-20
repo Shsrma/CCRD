@@ -15,6 +15,7 @@ MAX_AMOUNT_USD = 1_000_000.0
 
 class MerchantCategory(str, Enum):
     """Supported merchant category business sectors."""
+
     RETAIL = "retail"
     GROCERY = "grocery"
     TRAVEL = "travel"
@@ -27,6 +28,7 @@ class MerchantCategory(str, Enum):
 
 class CurrencyCode(str, Enum):
     """Supported ISO 4217 currency codes."""
+
     USD = "USD"
     EUR = "EUR"
     GBP = "GBP"
@@ -41,6 +43,7 @@ class B2BTransaction(BaseModel):
     Standard interpretable B2B transaction authorization request.
     Contains merchant, payment, behavioral, and device signals.
     """
+
     model_config = ConfigDict(
         use_enum_values=True,
         validate_default=True,
@@ -58,69 +61,52 @@ class B2BTransaction(BaseModel):
                 "failed_transactions_last_day": 0,
                 "device_trust_score": 0.92,
             }
-        }
+        },
     )
 
     transaction_reference: str = Field(
         ...,
         min_length=6,
         max_length=64,
-        description="Unique merchant authorization reference identifier"
+        description="Unique merchant authorization reference identifier",
     )
     amount: float = Field(
         ...,
         gt=0.0,
         le=1_000_000_000.0,
-        description="Transaction amount in major units of `currency` (at most 1,000,000 USD)"
+        description="Transaction amount in major units of `currency` (at most 1,000,000 USD)",
     )
     currency: CurrencyCode = Field(
-        default=CurrencyCode.USD,
-        description="ISO 4217 3-letter currency code"
+        default=CurrencyCode.USD, description="ISO 4217 3-letter currency code"
     )
-    merchant_category: MerchantCategory = Field(
-        ...,
-        description="Business sector of the merchant"
-    )
-    transaction_hour: int = Field(
-        ...,
-        ge=0,
-        le=23,
-        description="Local hour of transaction (0-23)"
-    )
+    merchant_category: MerchantCategory = Field(..., description="Business sector of the merchant")
+    transaction_hour: int = Field(..., ge=0, le=23, description="Local hour of transaction (0-23)")
     country: str = Field(
         default="US",
         pattern=r"^[A-Za-z]{2}$",
         description="2-letter ISO 3166-1 alpha-2 country code of the transaction",
     )
-    customer_age_days: int = Field(
-        ...,
-        ge=0,
-        le=36_500,
-        description="Account tenure in days"
-    )
+    customer_age_days: int = Field(..., ge=0, le=36_500, description="Account tenure in days")
     transactions_last_hour: int = Field(
-        ...,
-        ge=0,
-        le=1000,
-        description="Count of transactions on account/card in the last hour"
+        ..., ge=0, le=1000, description="Count of transactions on account/card in the last hour"
     )
     average_transaction_amount: float = Field(
         ...,
         ge=0.0,
         le=1_000_000_000.0,
-        description="Customer's 30-day average transaction amount, in the same currency as amount"
+        description="Customer's 30-day average transaction amount, in the same currency as amount",
     )
     failed_transactions_last_day: int = Field(
         ...,
         ge=0,
         le=500,
-        description="Count of failed/declined transactions on account in past 24 hours"
+        description="Count of failed/declined transactions on account in past 24 hours",
     )
     device_trust_score: float = Field(
         ...,
         ge=0.0,
         le=1.0,
-        description="Device reputation and biometric confidence score (0.0 to 1.0)"
+        description="Device reputation and biometric confidence score (0.0 to 1.0)",
     )
 
     @field_validator("country")
@@ -170,16 +156,25 @@ class TransactionScoreResponse(BaseModel):
     """
     Response schema for transaction fraud scoring.
     """
+
     model_config = ConfigDict(use_enum_values=True)
 
     transaction_reference: str
-    risk_score: float = Field(..., ge=0.0, le=1.0, description="Hybrid risk index between 0.0 and 1.0")
+    risk_score: float = Field(
+        ..., ge=0.0, le=1.0, description="Hybrid risk index between 0.0 and 1.0"
+    )
     risk_level: RiskLevel
     recommended_action: RecommendedAction
-    reason_codes: List[str] = Field(default_factory=list, description="Audit reason codes explaining decision")
-    triggered_rules: List[str] = Field(default_factory=list, description="Names of triggered deterministic rules")
+    reason_codes: List[str] = Field(
+        default_factory=list, description="Audit reason codes explaining decision"
+    )
+    triggered_rules: List[str] = Field(
+        default_factory=list, description="Names of triggered deterministic rules"
+    )
     model_version: str = Field(..., description="Version of the ML model used for scoring")
     scoring_mode: Literal["hybrid", "rules_only"] = Field(
         default="hybrid", description="rules_only means that no ML model contributed to this score"
     )
-    is_synthetic_evaluation: bool = Field(default=True, description="Disclaimer flag indicating synthetic evaluation")
+    is_synthetic_evaluation: bool = Field(
+        default=True, description="Disclaimer flag indicating synthetic evaluation"
+    )

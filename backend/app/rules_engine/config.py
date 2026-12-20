@@ -46,12 +46,12 @@ class NewAccountConfig(_Section):
 class RulesConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    high_amount: HighAmountConfig = Field(default_factory=HighAmountConfig)
-    high_velocity: HighVelocityConfig = Field(default_factory=HighVelocityConfig)
-    unusual_night_hour: UnusualNightHourConfig = Field(default_factory=UnusualNightHourConfig)
-    failed_attempts: FailedAttemptsConfig = Field(default_factory=FailedAttemptsConfig)
-    untrusted_device: UntrustedDeviceConfig = Field(default_factory=UntrustedDeviceConfig)
-    new_account_high_risk: NewAccountConfig = Field(default_factory=NewAccountConfig)
+    high_amount: HighAmountConfig = HighAmountConfig()
+    high_velocity: HighVelocityConfig = HighVelocityConfig()
+    unusual_night_hour: UnusualNightHourConfig = UnusualNightHourConfig()
+    failed_attempts: FailedAttemptsConfig = FailedAttemptsConfig()
+    untrusted_device: UntrustedDeviceConfig = UntrustedDeviceConfig()
+    new_account_high_risk: NewAccountConfig = NewAccountConfig()
 
 
 def parse_rules_config(raw: str | dict[str, Any]) -> RulesConfig:

@@ -1,9 +1,9 @@
 """No tenant can read, change or infer anything about another tenant."""
 
 import pytest
-from conftest import fraud_tx, legit_tx
 
 from app.models import Alert, Organization, Transaction
+from conftest import fraud_tx, legit_tx
 
 SCORE = "/api/v1/transactions/score"
 REFERENCE = "tx_fraud_0001"

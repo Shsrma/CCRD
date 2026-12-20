@@ -1,64 +1,61 @@
-name: Tests & Quality Checks
+name: Tests
 
 on:
   push:
-    branches: [ main, develop ]
+    branches: [main, develop]
   pull_request:
-    branches: [ main, develop ]
+    branches: [main, develop]
+
+permissions:
+  contents: read
 
 jobs:
-  test:
+  backend:
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        python-version: ["3.10", "3.11", "3.12"]
-    
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: ccrd_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
-    - uses: actions/checkout@v4
-    
-    - name: Set up Python ${{ matrix.python-version }}
-      uses: actions/setup-python@v4
-      with:
-        python-version: ${{ matrix.python-version }}
-        cache: 'pip'
-    
-    - name: Install dependencies
-      run: |
-        cd backend
-        python -m pip install --upgrade pip
-        pip install -r requirements-dev.txt
-    
-    - name: Lint with flake8
-      run: |
-        cd backend
-        flake8 app tests --count --select=E9,F63,F7,F82 --show-source --statistics
-        flake8 app tests --count --exit-zero --max-complexity=10 --max-line-length=100 --statistics
-    
-    - name: Format check with black
-      run: |
-        cd backend
-        black --check app tests
-    
-    - name: Import sort check with isort
-      run: |
-        cd backend
-        isort --check-only app tests
-    
-    - name: Type check with mypy
-      run: |
-        cd backend
-        mypy app --ignore-missing-imports --no-error-summary
-      continue-on-error: true
-    
-    - name: Run tests with pytest
-      run: |
-        cd backend
-        pytest --cov=app --cov-report=xml --cov-report=term-missing
-    
-    - name: Upload coverage to Codecov
-      uses: codecov/codecov-action@v3
-      with:
-        file: ./backend/coverage.xml
-        flags: unittests
-        name: codecov-umbrella
-        fail_ci_if_error: false
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - run: pip install -r backend/requirements-dev.txt
+      - run: python -m black --check backend/app backend/tests backend/migrations ml scripts
+      - run: python -m isort --check-only backend/app backend/tests backend/migrations ml scripts
+      - run: python -m flake8 backend ml scripts
+      - run: python -m mypy backend/app ml scripts
+      - name: Train the model described in the evaluation report
+        run: python -m ml.training.train_product_model --reuse-params
+      - name: Tests
+        working-directory: backend
+        env:
+          TEST_POSTGRES_URL: postgresql://postgres:ci-only@localhost:5432/ccrd_test
+        run: python -m pytest --cov=app --cov=ml --cov-report=term --cov-fail-under=85
+      - run: pip-audit -r backend/requirements.txt
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+      - run: npm audit --audit-level=high

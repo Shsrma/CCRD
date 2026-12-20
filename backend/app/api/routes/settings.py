@@ -23,9 +23,7 @@ def _save(db: Session, user: User, changes: dict) -> GlobalSettings:
     try:
         validated = GlobalSettings.model_validate({**read_settings(db), **changes})
     except ValidationError as exc:
-        raise ApiError(
-            422, f"Invalid value: {exc.errors()[0]['msg']}", "validation_error"
-        ) from exc
+        raise ApiError(422, f"Invalid value: {exc.errors()[0]['msg']}", "validation_error") from exc
     write_settings(db, {key: str(getattr(validated, key)) for key in changes})
     logger.info("Settings %s changed by user id=%s", sorted(changes), user.id)
     return validated

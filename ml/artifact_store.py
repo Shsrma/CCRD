@@ -64,7 +64,9 @@ def _check_compatible(metadata: dict[str, Any]) -> None:
     expected = runtime_fingerprint()
     for key in ("metadata_schema_version", "input_features", "fx_table_version"):
         if metadata.get(key) != expected[key]:
-            raise ArtifactError(f"Model metadata does not match this code ({key}). Retrain the model")
+            raise ArtifactError(
+                f"Model metadata does not match this code ({key}). Retrain the model"
+            )
     trained_with = str(metadata.get("sklearn_version", ""))
     if _minor(trained_with) != _minor(sklearn.__version__):
         raise ArtifactError(

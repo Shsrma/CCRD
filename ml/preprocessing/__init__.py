@@ -4,10 +4,10 @@ Preprocessing and schema module for product-oriented fraud detection pipeline.
 
 from ml.preprocessing.schema import (
     B2BTransaction,
-    MerchantCategory,
     CurrencyCode,
-    RiskLevel,
+    MerchantCategory,
     RecommendedAction,
+    RiskLevel,
     TransactionScoreResponse,
 )
 

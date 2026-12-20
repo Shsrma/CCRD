@@ -74,17 +74,17 @@ def seed(db: Session, scorer: FraudDecisionEngine) -> dict[str, str]:
     ).delete()
     raw_key, prefix, hashed = generate_api_key("test")
     db.add(
-        ApiKey(
-            organization_id=org.id, key_name=DEMO_KEY_NAME, key_prefix=prefix, hashed_key=hashed
-        )
+        ApiKey(organization_id=org.id, key_name=DEMO_KEY_NAME, key_prefix=prefix, hashed_key=hashed)
     )
     db.commit()
+    if org.config is None:
+        raise RuntimeError("The demo organization has no configuration")
     credentials["API key"] = raw_key
 
     context = TenantContext(organization=org, config=org.config, role=API_SERVICE)
     for number, values in enumerate(SAMPLES, start=1):
         fields = dict(zip(B2BTransaction.model_fields, (f"tx_demo_{number:04d}", *values)))
-        score_and_record(db, scorer, context, B2BTransaction(**fields))
+        score_and_record(db, scorer, context, B2BTransaction.model_validate(fields))
     return credentials
 
 
@@ -101,7 +101,9 @@ def main() -> int:
 
     scorer = FraudDecisionEngine()
     if not scorer.is_operational():
-        print("Warning: no trained model, so the samples are scored by rules only.", file=sys.stderr)
+        print(
+            "Warning: no trained model, so the samples are scored by rules only.", file=sys.stderr
+        )
     with SessionLocal() as db:
         credentials = seed(db, scorer)
     print("Demo organization ready. These credentials are shown only once:")

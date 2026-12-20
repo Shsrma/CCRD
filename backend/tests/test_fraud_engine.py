@@ -1,11 +1,11 @@
 """The hybrid engine: model plus rules."""
 
 import pytest
-from conftest import fraud_tx, legit_tx
 
 from app.fraud_engine import FraudDecisionEngine
 from app.fraud_engine.scoring import combine_scores
 from app.rules_engine import RuleResult
+from conftest import fraud_tx, legit_tx
 from ml.evaluation.probes import PROBES
 from ml.preprocessing.schema import B2BTransaction
 

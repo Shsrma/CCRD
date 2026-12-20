@@ -90,7 +90,7 @@ def hash_api_key(raw_key: str) -> str:
 
 
 def generate_api_key(environment: str = "live") -> tuple[str, str, str]:
-    """Return ``(raw_key, display_prefix, stored_hash)``. The raw key is shown once, never stored."""
+    """Return ``(raw_key, display_prefix, stored_hash)``. The raw key is never stored."""
     env = "live" if environment == "live" else "test"
     raw_key = f"ccrd_{env}_{secrets.token_hex(20)}"
     return raw_key, raw_key[:14], hash_api_key(raw_key)

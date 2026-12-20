@@ -1,59 +1,42 @@
-# Multi-stage build for production-grade Docker image
+# The API, the built frontend and a freshly trained model in one image. Build from the repository root.
 
-# Stage 1: Builder
-FROM python:3.11-slim as builder
-
+FROM node:22-slim AS frontend
 WORKDIR /build
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+COPY frontend/ ./
+RUN npm run build
 
-# Install system dependencies
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    gcc \
+FROM python:3.12-slim AS python
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+# XGBoost needs the OpenMP runtime.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libgomp1 \
     && rm -rf /var/lib/apt/lists/*
+COPY backend/requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir -r /tmp/requirements.txt
 
-# Copy requirements
-COPY requirements.txt .
-
-# Create wheels
-RUN pip install --user --no-cache-dir -r requirements.txt
-
-
-# Stage 2: Runtime
-FROM python:3.11-slim
-
+# The model is trained here, so it always matches the code and library versions in the image.
+FROM python AS model
 WORKDIR /app
+ENV PYTHONPATH=/app:/app/backend
+COPY backend/app backend/app
+COPY ml ml
+RUN python -m ml.training.train_product_model --reuse-params
 
-# Create non-root user for security
-RUN useradd -m -u 1000 appuser && \
-    mkdir -p /app/logs && \
-    chown -R appuser:appuser /app
-
-# Install system dependencies (minimal)
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    curl \
-    && rm -rf /var/lib/apt/lists/*
-
-# Copy Python dependencies from builder
-COPY --from=builder /root/.local /home/appuser/.local
-
-# Set environment variables
-ENV PATH=/home/appuser/.local/bin:$PATH \
-    PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1 \
-    DEBUG=false \
-    LOG_LEVEL=INFO
-
-# Copy application code
-COPY --chown=appuser:appuser . .
-
-# Switch to non-root user
-USER appuser
-
-# Health check
-HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD curl -f http://localhost:8000/health || exit 1
-
-# Expose port
+FROM python AS runtime
+WORKDIR /app
+ENV PYTHONPATH=/app:/app/backend DATABASE_URL=sqlite:////data/ccrd.db
+RUN useradd --create-home --uid 1000 ccrd && mkdir /data logs && chown ccrd /data logs
+COPY backend backend
+COPY ml ml
+COPY scripts scripts
+COPY --from=model /app/ml/artifacts ml/artifacts
+COPY --from=frontend /build/dist frontend/dist
+USER ccrd
+VOLUME /data
 EXPOSE 8000
-
-# Run application
-CMD ["python", "-m", "uvicorn", "app.main:app", "--app-dir", "backend", "--host", "0.0.0.0", "--port", "8000"]
+HEALTHCHECK --interval=15s --timeout=5s --start-period=40s --retries=3 \
+    CMD ["python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
+# SECRET_KEY has no default: the container refuses to start without it.
+CMD ["sh", "-c", "python -m app.database.migrate && exec uvicorn app.main:app --host 0.0.0.0 --port 8000"]

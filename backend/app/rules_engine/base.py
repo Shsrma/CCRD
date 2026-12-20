@@ -3,12 +3,14 @@ Base classes for CCRD Rules Engine.
 """
 
 from abc import ABC, abstractmethod
-from typing import Optional, Dict, Any
+from typing import Any, Dict, Optional
+
 from pydantic import BaseModel, Field
 
 
 class RuleResult(BaseModel):
     """Result emitted when a deterministic rule triggers."""
+
     rule_name: str
     reason_code: str
     severity: str = Field(default="MEDIUM", description="LOW, MEDIUM, or HIGH")

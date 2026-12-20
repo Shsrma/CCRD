@@ -10,10 +10,10 @@ from app.rules_engine.config import RulesConfig
 from app.rules_engine.rules import (
     HighAmountRule,
     HighVelocityRule,
-    UnusualNightHourRule,
     MultipleFailedAttemptsRule,
-    UntrustedDeviceRule,
     NewAccountHighRiskCategoryRule,
+    UntrustedDeviceRule,
+    UnusualNightHourRule,
 )
 
 

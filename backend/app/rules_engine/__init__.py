@@ -7,10 +7,10 @@ from app.rules_engine.engine import RulesEngine
 from app.rules_engine.rules import (
     HighAmountRule,
     HighVelocityRule,
-    UnusualNightHourRule,
     MultipleFailedAttemptsRule,
-    UntrustedDeviceRule,
     NewAccountHighRiskCategoryRule,
+    UntrustedDeviceRule,
+    UnusualNightHourRule,
 )
 
 __all__ = [
