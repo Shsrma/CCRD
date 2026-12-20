@@ -9,5 +9,5 @@ near-perfect model metrics in `docs/` came from synthetic data whose classes bar
 | `legacy_backend/` | First prototype API | Replaced by `backend/app` |
 | `legacy_frontend/` | Static HTML pages, and an unrelated Kaggle notebook stub (`AS.py`) | Replaced by the React app in `frontend/` |
 | `legacy_ml_pca/` | Trainer for anonymised PCA features, with a 20-row placeholder file | It could not run, and its features did not match the API |
-| `unused_config/` | Vercel and Next.js configuration | The project does not use Next.js, and Vercel was never a working target |
+| `unused_config/` | Vercel and Next.js configuration (obsolete Angular/Firebase `package.json` and `package-lock.json` removed during security alert triage) | The project does not use Next.js, Angular, or Firebase, and Vercel was never a working target |
 | `docs/` | Old phase reports, design notes and deployment guides | Obsolete or never tested |

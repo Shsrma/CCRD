@@ -208,3 +208,76 @@ class TestTwoFactor:
 
     def test_secrets_are_random(self):
         assert len({security.generate_totp_secret() for _ in range(50)}) == 50
+
+    def test_sensitive_values_are_never_logged(self, client, tenant, caplog, monkeypatch):
+        """Regression test for historical clear-text OTP logging in auth.py."""
+        import logging
+
+        clock = [1_800_000_000.0]
+        monkeypatch.setattr(security.time, "time", lambda: clock[0])
+        signup_password = "UniqueSignupSecret99"
+
+        with caplog.at_level(logging.DEBUG, logger="app"):
+            signup = client.post(
+                SIGNUP,
+                json={
+                    "username": "log-check-user",
+                    "email": "logcheck@example.com",
+                    "password": signup_password,
+                    "organization_name": "Log Check Org",
+                },
+            )
+            assert signup.status_code == 201
+
+            wrong_password = "UniqueWrongPassword88"
+            client.post(LOGIN, json={"username": "log-check-user", "password": wrong_password})
+
+            login_resp = client.post(
+                LOGIN, json={"username": "log-check-user", "password": signup_password}
+            )
+            assert login_resp.status_code == 200
+            token = login_resp.json()["access_token"]
+            headers = bearer(token)
+
+            setup = client.post("/api/v1/auth/mfa/setup", headers=headers)
+            assert setup.status_code == 200
+            secret = setup.json()["secret"]
+            enable_code = totp_code(secret, int(clock[0]) // 30)
+            assert client.post(
+                "/api/v1/auth/mfa/enable", json={"otp_code": enable_code}, headers=headers
+            ).is_success
+
+            clock[0] += 30
+            mfa_code = totp_code(secret, int(clock[0]) // 30)
+            mfa_login = client.post(
+                LOGIN,
+                json={
+                    "username": "log-check-user",
+                    "password": signup_password,
+                    "otp_code": mfa_code,
+                },
+            )
+            assert mfa_login.status_code == 200
+            mfa_token = mfa_login.json()["access_token"]
+
+            clock[0] += 30
+            disable_code = totp_code(secret, int(clock[0]) // 30)
+            assert client.post(
+                "/api/v1/auth/mfa/disable",
+                json={"otp_code": disable_code},
+                headers=bearer(mfa_token),
+            ).is_success
+
+        combined_logs = "\n".join(record.getMessage() for record in caplog.records)
+        for sensitive in (
+            signup_password,
+            wrong_password,
+            secret,
+            enable_code,
+            mfa_code,
+            disable_code,
+            token,
+            mfa_token,
+            "log-check-user",
+        ):
+            assert sensitive not in combined_logs
