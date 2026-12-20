@@ -1,135 +1,210 @@
-"""
-Unit tests for authentication routes.
-"""
+"""Signup, login, tokens, rate limiting and two-factor login."""
 
+import time
+from datetime import timedelta
+
+import jwt
 import pytest
-from fastapi import status
+from conftest import PASSWORD, login
+
+from app.core import security
+from app.core.config import get_settings
+from app.core.security import create_access_token, totp_code
+from app.models import Organization, User
+
+SIGNUP = "/api/v1/auth/signup"
+LOGIN = "/api/v1/auth/login"
+ME = "/api/v1/auth/me"
 
 
-class TestUserRegistration:
-    """Test user registration endpoint."""
-    
-    def test_signup_success(self, client, test_db):
-        """Test successful user registration."""
+def bearer(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+class TestSignup:
+    def test_creates_an_isolated_organization(self, client, test_db, tenant):
         response = client.post(
-            "/api/v1/auth/signup",
+            SIGNUP,
             json={
                 "username": "newuser",
                 "email": "new@example.com",
                 "password": "SecurePass123",
-            }
+                "organization_name": "Alpha",  # same name as an existing tenant
+            },
         )
-        
-        assert response.status_code == status.HTTP_201_CREATED
+        assert response.status_code == 201
         data = response.json()
-        assert data["username"] == "newuser"
-        assert data["role"] == "fraud_officer"
-        assert "hashed_password" not in data  # Password shouldn't be exposed
-    
-    def test_signup_duplicate_username(self, client, test_user):
-        """Test signup with existing username."""
+        assert data["role"] == "tenant_admin"
+        assert data["organization_id"] != tenant.id
+        assert "password" not in response.text
+        assert "otp_secret" not in response.text
+        assert test_db.query(Organization).count() == 2
+
+    def test_cannot_choose_role_or_organization(self, client, tenant):
         response = client.post(
-            "/api/v1/auth/signup",
+            SIGNUP,
             json={
-                "username": "testuser",  # Already exists
-                "email": "other@example.com",
+                "username": "sneaky",
                 "password": "SecurePass123",
-            }
+                "role": "superadmin",
+                "organization_id": tenant.id,
+            },
         )
-        
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json()["role"] == "tenant_admin"
+        assert response.json()["organization_id"] != tenant.id
+
+    def test_duplicate_username(self, client, tenant):
+        body = {"username": "alpha-analyst", "password": "SecurePass123"}
+        response = client.post(SIGNUP, json=body)
+        assert response.status_code == 400
         assert "already exists" in response.json()["detail"]
-    
-    def test_signup_weak_password(self, client):
-        """Test signup with weak password."""
-        response = client.post(
-            "/api/v1/auth/signup",
-            json={
-                "username": "weakpassuser",
-                "email": "weak@example.com",
-                "password": "weakpass",  # No uppercase or digits
-            }
-        )
-        
-        assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
-    
-    def test_signup_short_username(self, client):
-        """Test signup with username too short."""
-        response = client.post(
-            "/api/v1/auth/signup",
-            json={
-                "username": "ab",  # Too short
-                "password": "SecurePass123",
-            }
-        )
-        
-        assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+
+    @pytest.mark.parametrize(
+        "changes",
+        [
+            {"password": "weakpass"},
+            {"password": "Aa1" + "x" * 80},
+            {"password": "Aa1" + "é" * 40},  # 43 characters but 83 bytes
+            {"username": "ab"},
+            {"email": "not-an-email"},
+        ],
+    )
+    def test_invalid_input(self, client, changes):
+        body = {"username": "someone", "password": "SecurePass123", **changes}
+        assert client.post(SIGNUP, json=body).status_code == 422
+
+    def test_validation_error_does_not_echo_the_password(self, client):
+        response = client.post(SIGNUP, json={"username": "ab", "password": "hunter2-weak"})
+        assert response.status_code == 422
+        assert "hunter2-weak" not in response.text
+
+    def test_rate_limited(self, client):
+        for i in range(get_settings().signup_rate_limit_attempts):
+            client.post(SIGNUP, json={"username": f"user{i}", "password": "SecurePass123"})
+        response = client.post(SIGNUP, json={"username": "onemore", "password": "SecurePass123"})
+        assert response.status_code == 429
 
 
 class TestLogin:
-    """Test login endpoint."""
-    
-    def test_login_success(self, client, test_user):
-        """Test successful login."""
-        response = client.post(
-            "/api/v1/auth/login",
-            json={
-                "username": "testuser",
-                "password": "TestPass123",
-            }
-        )
-        
-        assert response.status_code == status.HTTP_200_OK
+    def test_success(self, client, tenant):
+        response = client.post(LOGIN, json={"username": "alpha-analyst", "password": PASSWORD})
         data = response.json()
-        assert "access_token" in data
+        assert response.status_code == 200
         assert data["token_type"] == "bearer"
         assert data["expires_in"] > 0
-    
-    def test_login_wrong_password(self, client, test_user):
-        """Test login with wrong password."""
-        response = client.post(
-            "/api/v1/auth/login",
-            json={
-                "username": "testuser",
-                "password": "WrongPassword123",
-            }
-        )
-        
-        assert response.status_code == status.HTTP_401_UNAUTHORIZED
-        assert "Incorrect" in response.json()["detail"]
-    
-    def test_login_nonexistent_user(self, client):
-        """Test login with non-existent user."""
-        response = client.post(
-            "/api/v1/auth/login",
-            json={
-                "username": "nonexistent",
-                "password": "AnyPassword123",
-            }
-        )
-        
-        assert response.status_code == status.HTTP_401_UNAUTHORIZED
+
+    def test_wrong_password_and_unknown_user_look_the_same(self, client, tenant):
+        wrong = client.post(LOGIN, json={"username": "alpha-analyst", "password": "Wrong1234"})
+        unknown = client.post(LOGIN, json={"username": "nobody", "password": "Wrong1234"})
+        assert wrong.status_code == unknown.status_code == 401
+        assert wrong.json() == unknown.json()
+        assert "Incorrect" in wrong.json()["detail"]
+
+    def test_disabled_user(self, client, test_db, tenant):
+        test_db.query(User).filter_by(username="alpha-viewer").update({"is_active": False})
+        test_db.commit()
+        response = client.post(LOGIN, json={"username": "alpha-viewer", "password": PASSWORD})
+        assert response.status_code == 403
+        assert client.get(ME, headers=tenant.viewer).status_code == 401
+
+    def test_rate_limited_after_repeated_failures(self, client, tenant):
+        bad = {"username": "alpha-analyst", "password": "Wrong1234"}
+        for _ in range(get_settings().login_rate_limit_attempts):
+            assert client.post(LOGIN, json=bad).status_code == 401
+        blocked = client.post(LOGIN, json={**bad, "password": PASSWORD})
+        assert blocked.status_code == 429
+        assert int(blocked.headers["Retry-After"]) > 0
+        assert login(client, "alpha-viewer")  # other accounts still work
 
 
-class TestTokenValidation:
-    """Test JWT token validation."""
-    
-    def test_protected_route_with_token(self, client, auth_token):
-        """Test accessing protected route with valid token."""
-        headers = {"Authorization": f"Bearer {auth_token}"}
-        response = client.get("/api/v1/alerts/", headers=headers)
-        
-        assert response.status_code == status.HTTP_200_OK
-    
-    def test_protected_route_without_token(self, client):
-        """Test accessing protected route without token."""
+class TestTokens:
+    def test_missing(self, client, tenant):
         response = client.get("/api/v1/alerts/")
-        
-        assert response.status_code == status.HTTP_403_FORBIDDEN
-    
-    def test_protected_route_with_invalid_token(self, client):
-        """Test accessing protected route with invalid token."""
-        headers = {"Authorization": "Bearer invalid.token.here"}
-        response = client.get("/api/v1/alerts/", headers=headers)
-        
-        assert response.status_code == status.HTTP_401_UNAUTHORIZED
+        assert response.status_code == 401
+        assert response.json()["code"] == "not_authenticated"
+        assert response.headers["WWW-Authenticate"] == "Bearer"
+
+    @pytest.mark.parametrize("value", ["Bearer not.a.token", "Bearer ", "Basic abc", "junk"])
+    def test_malformed(self, client, tenant, value):
+        assert client.get(ME, headers={"Authorization": value}).status_code == 401
+
+    def _token(self, key=None, algorithm="HS256", **claims):
+        payload = {"sub": "alpha-analyst", "tv": 0, "exp": time.time() + 60, **claims}
+        payload = {k: v for k, v in payload.items() if v is not None}
+        return jwt.encode(payload, key or get_settings().secret_key, algorithm=algorithm)
+
+    def test_expired(self, client, tenant):
+        token = create_access_token(
+            {"sub": "alpha-analyst", "tv": 0},
+            get_settings().secret_key,
+            expires_delta=timedelta(seconds=-5),
+        )
+        response = client.get(ME, headers=bearer(token))
+        assert response.status_code == 401
+        assert response.json()["code"] == "token_expired"
+
+    def test_forged_tokens_are_rejected(self, client, tenant):
+        good = {"sub": "alpha-analyst"}
+        assert client.get(ME, headers=bearer(self._token(**good))).status_code == 200
+        forged = [
+            self._token(key="x" * 64, **good),
+            self._token(exp=None, **good),
+            self._token(tv=None, **good),
+            self._token(tv=7, **good),
+            self._token(sub="nobody"),
+            jwt.encode({**good, "tv": 0, "exp": time.time() + 60}, None, algorithm="none"),
+        ]
+        for token in forged:
+            assert client.get(ME, headers=bearer(token)).status_code == 401
+
+    def test_logout_revokes_existing_tokens(self, client, tenant):
+        second = login(client, "alpha-analyst")
+        assert client.post("/api/v1/auth/logout", headers=tenant.analyst).status_code == 200
+        for headers in (tenant.analyst, second):
+            response = client.get(ME, headers=headers)
+            assert response.status_code == 401
+            assert response.json()["code"] == "token_revoked"
+        assert client.get(ME, headers=login(client, "alpha-analyst")).status_code == 200
+
+    def test_profile(self, client, tenant):
+        data = client.get(ME, headers=tenant.viewer).json()
+        assert data["user"]["role"] == "viewer"
+        assert data["organization"]["id"] == tenant.id
+        assert "transaction:score" not in data["permissions"]
+
+
+class TestTwoFactor:
+    def test_rfc6238_vector(self):
+        # RFC 6238 appendix B, SHA-1, T=59s, last six digits.
+        assert totp_code("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", 59 // 30) == "287082"
+
+    def test_full_flow(self, client, test_db, tenant, monkeypatch):
+        clock = [1_800_000_000.0]
+        monkeypatch.setattr(security.time, "time", lambda: clock[0])
+
+        def code():
+            return totp_code(secret, int(clock[0]) // 30)
+
+        headers = tenant.analyst
+        secret = client.post("/api/v1/auth/mfa/setup", headers=headers).json()["secret"]
+        user = test_db.query(User).filter_by(username="alpha-analyst").one()
+        assert secret not in user.otp_secret  # encrypted at rest
+
+        credentials = {"username": "alpha-analyst", "password": PASSWORD}
+        assert client.post(LOGIN, json=credentials).status_code == 200  # not enabled yet
+        body = {"otp_code": code()}
+        assert client.post("/api/v1/auth/mfa/enable", json=body, headers=headers).is_success
+
+        asked = client.post(LOGIN, json=credentials)
+        assert (asked.status_code, asked.json()["code"]) == (401, "mfa_required")
+        replayed = client.post(LOGIN, json={**credentials, **body})
+        assert (replayed.status_code, replayed.json()["code"]) == (401, "mfa_invalid")
+
+        clock[0] += 30
+        assert client.post(LOGIN, json={**credentials, "otp_code": code()}).status_code == 200
+
+        wrong_password = {**credentials, "password": "Wrong1234"}
+        assert client.post(LOGIN, json=wrong_password).json()["code"] == "invalid_credentials"
+
+    def test_secrets_are_random(self):
+        assert len({security.generate_totp_secret() for _ in range(50)}) == 50
