@@ -1,0 +1,563 @@
+{
+  "model_name": "xgboost",
+  "model_type": "xgboost with sigmoid calibration",
+  "version": "2.0.0",
+  "training_timestamp": "2026-12-20T11:32:59+00:00",
+  "hyperparameters": {
+    "subsample": 1.0,
+    "n_estimators": 200,
+    "min_child_weight": 10,
+    "max_depth": 3,
+    "learning_rate": 0.1
+  },
+  "dataset_metadata": {
+    "total_samples": 40000,
+    "train_samples": 31988,
+    "test_samples": 8012,
+    "fraud_ratio": 0.025,
+    "random_seed": 42,
+    "label_noise": true,
+    "synthetic_disclaimer": "All data is synthetic and was generated for demonstration. It contains no real cardholder, payment or banking information, and results on it do not indicate real-world performance."
+  },
+  "threshold_config": {
+    "low_risk_upper_bound": 0.09,
+    "medium_risk_upper_bound": 0.4
+  },
+  "evaluation_context": "Synthetic data, temporal hold-out (newest 20% of transactions)",
+  "evaluation_metrics": {
+    "precision": 0.8417,
+    "recall": 0.4903,
+    "f1_score": 0.6196,
+    "roc_auc": 0.9383,
+    "pr_auc": 0.6541,
+    "matthews_corrcoef": 0.6357,
+    "brier_score": 0.0135,
+    "false_positive_rate": 0.0024,
+    "false_negative_rate": 0.5097,
+    "specificity": 0.9976,
+    "confusion_matrix": {
+      "true_negatives": 7787,
+      "false_positives": 19,
+      "false_negatives": 105,
+      "true_positives": 101
+    },
+    "total_evaluated": 8012,
+    "actual_fraud_count": 206,
+    "predicted_fraud_count": 120,
+    "decision_threshold": 0.4
+  },
+  "pr_auc_95_interval": [
+    0.58,
+    0.7176
+  ],
+  "pr_auc_of_random_guessing": 0.0257,
+  "candidate_comparison": {
+    "logistic_regression": {
+      "params": {
+        "alpha": 0.01
+      },
+      "cv_pr_auc_mean": 0.5731,
+      "cv_pr_auc_std": 0.0397,
+      "test_pr_auc": 0.5116
+    },
+    "random_forest": {
+      "params": {
+        "min_samples_leaf": 2,
+        "max_features": "sqrt",
+        "max_depth": 10
+      },
+      "cv_pr_auc_mean": 0.6891,
+      "cv_pr_auc_std": 0.024,
+      "test_pr_auc": 0.6515
+    },
+    "xgboost": {
+      "params": {
+        "subsample": 1.0,
+        "n_estimators": 200,
+        "min_child_weight": 10,
+        "max_depth": 3,
+        "learning_rate": 0.1
+      },
+      "cv_pr_auc_mean": 0.7022,
+      "cv_pr_auc_std": 0.0278,
+      "test_pr_auc": 0.6541
+    }
+  },
+  "calibration_comparison_out_of_fold": {
+    "sigmoid": {
+      "log_loss": 0.04951,
+      "brier_score": 0.01147
+    },
+    "isotonic": {
+      "log_loss": 0.05317,
+      "brier_score": 0.01143
+    }
+  },
+  "calibration_on_test": [
+    {
+      "band": "0-0.01",
+      "count": 6347,
+      "mean_predicted": 0.0026,
+      "observed_fraud_rate": 0.0035
+    },
+    {
+      "band": "0.01-0.05",
+      "count": 1254,
+      "mean_predicted": 0.0213,
+      "observed_fraud_rate": 0.0255
+    },
+    {
+      "band": "0.05-0.1",
+      "count": 168,
+      "mean_predicted": 0.0689,
+      "observed_fraud_rate": 0.1012
+    },
+    {
+      "band": "0.1-0.3",
+      "count": 104,
+      "mean_predicted": 0.1695,
+      "observed_fraud_rate": 0.2019
+    },
+    {
+      "band": "0.3-0.5",
+      "count": 40,
+      "mean_predicted": 0.3979,
+      "observed_fraud_rate": 0.7
+    },
+    {
+      "band": "0.5-0.7",
+      "count": 32,
+      "mean_predicted": 0.6036,
+      "observed_fraud_rate": 0.7812
+    },
+    {
+      "band": "0.7-0.9",
+      "count": 42,
+      "mean_predicted": 0.8059,
+      "observed_fraud_rate": 0.9048
+    },
+    {
+      "band": "0.9-1",
+      "count": 25,
+      "mean_predicted": 0.9516,
+      "observed_fraud_rate": 0.92
+    }
+  ],
+  "model_only_thresholds": [
+    {
+      "threshold": 0.05,
+      "precision": 0.3698,
+      "recall": 0.7379,
+      "f1_score": 0.4927,
+      "false_positive_rate": 0.0332,
+      "false_negative_rate": 0.2621,
+      "confusion_matrix": {
+        "true_negatives": 7547,
+        "false_positives": 259,
+        "false_negatives": 54,
+        "true_positives": 152
+      }
+    },
+    {
+      "threshold": 0.09,
+      "precision": 0.5361,
+      "recall": 0.6845,
+      "f1_score": 0.6013,
+      "false_positive_rate": 0.0156,
+      "false_negative_rate": 0.3155,
+      "confusion_matrix": {
+        "true_negatives": 7684,
+        "false_positives": 122,
+        "false_negatives": 65,
+        "true_positives": 141
+      }
+    },
+    {
+      "threshold": 0.1,
+      "precision": 0.5556,
+      "recall": 0.6553,
+      "f1_score": 0.6013,
+      "false_positive_rate": 0.0138,
+      "false_negative_rate": 0.3447,
+      "confusion_matrix": {
+        "true_negatives": 7698,
+        "false_positives": 108,
+        "false_negatives": 71,
+        "true_positives": 135
+      }
+    },
+    {
+      "threshold": 0.2,
+      "precision": 0.7251,
+      "recall": 0.6019,
+      "f1_score": 0.6578,
+      "false_positive_rate": 0.006,
+      "false_negative_rate": 0.3981,
+      "confusion_matrix": {
+        "true_negatives": 7759,
+        "false_positives": 47,
+        "false_negatives": 82,
+        "true_positives": 124
+      }
+    },
+    {
+      "threshold": 0.3,
+      "precision": 0.8201,
+      "recall": 0.5534,
+      "f1_score": 0.6609,
+      "false_positive_rate": 0.0032,
+      "false_negative_rate": 0.4466,
+      "confusion_matrix": {
+        "true_negatives": 7781,
+        "false_positives": 25,
+        "false_negatives": 92,
+        "true_positives": 114
+      }
+    },
+    {
+      "threshold": 0.4,
+      "precision": 0.8417,
+      "recall": 0.4903,
+      "f1_score": 0.6196,
+      "false_positive_rate": 0.0024,
+      "false_negative_rate": 0.5097,
+      "confusion_matrix": {
+        "true_negatives": 7787,
+        "false_positives": 19,
+        "false_negatives": 105,
+        "true_positives": 101
+      }
+    },
+    {
+      "threshold": 0.5,
+      "precision": 0.8687,
+      "recall": 0.4175,
+      "f1_score": 0.5639,
+      "false_positive_rate": 0.0017,
+      "false_negative_rate": 0.5825,
+      "confusion_matrix": {
+        "true_negatives": 7793,
+        "false_positives": 13,
+        "false_negatives": 120,
+        "true_positives": 86
+      }
+    },
+    {
+      "threshold": 0.7,
+      "precision": 0.9104,
+      "recall": 0.2961,
+      "f1_score": 0.4469,
+      "false_positive_rate": 0.0008,
+      "false_negative_rate": 0.7039,
+      "confusion_matrix": {
+        "true_negatives": 7800,
+        "false_positives": 6,
+        "false_negatives": 145,
+        "true_positives": 61
+      }
+    }
+  ],
+  "cost_assumptions_usd": {
+    "missed_fraud": 250.0,
+    "declined_customer": 40.0,
+    "manual_review": 5.0,
+    "review_catch_rate": 0.85
+  },
+  "hybrid_decisions": {
+    "selected_thresholds": {
+      "legitimate_approved": 0.9582,
+      "legitimate_reviewed": 0.0383,
+      "legitimate_declined": 0.0035,
+      "fraud_declined": 0.534,
+      "fraud_reviewed": 0.165,
+      "fraud_missed": 0.301,
+      "review_rate": 0.0416,
+      "expected_cost_per_1000_tx": 2436.35
+    },
+    "tenant_default_thresholds_0.30_0.70": {
+      "legitimate_approved": 0.9789,
+      "legitimate_reviewed": 0.019,
+      "legitimate_declined": 0.0022,
+      "fraud_declined": 0.3689,
+      "fraud_reviewed": 0.2184,
+      "fraud_missed": 0.4126,
+      "review_rate": 0.0241,
+      "expected_cost_per_1000_tx": 3068.21
+    },
+    "previous_rule_policy_0.30_0.70": {
+      "legitimate_approved": 0.9789,
+      "legitimate_reviewed": 0.0019,
+      "legitimate_declined": 0.0192,
+      "fraud_declined": 0.3689,
+      "fraud_reviewed": 0.2184,
+      "fraud_missed": 0.4126,
+      "review_rate": 0.0075,
+      "expected_cost_per_1000_tx": 3649.21
+    },
+    "rules_only_0.30_0.70": {
+      "legitimate_approved": 0.9778,
+      "legitimate_reviewed": 0.021,
+      "legitimate_declined": 0.0012,
+      "fraud_declined": 0.0874,
+      "fraud_reviewed": 0.1262,
+      "fraud_missed": 0.7864,
+      "review_rate": 0.0237,
+      "expected_cost_per_1000_tx": 5340.11
+    }
+  },
+  "hybrid_by_scenario": {
+    "account_takeover": {
+      "is_fraud": true,
+      "count": 42,
+      "approved": 0.0,
+      "reviewed": 0.3095,
+      "declined": 0.6905
+    },
+    "burst": {
+      "is_fraud": false,
+      "count": 334,
+      "approved": 0.7844,
+      "reviewed": 0.2006,
+      "declined": 0.015
+    },
+    "card_testing": {
+      "is_fraud": true,
+      "count": 46,
+      "approved": 0.0217,
+      "reviewed": 0.0217,
+      "declined": 0.9565
+    },
+    "evasive": {
+      "is_fraud": true,
+      "count": 70,
+      "approved": 0.8,
+      "reviewed": 0.1429,
+      "declined": 0.0571
+    },
+    "high_value": {
+      "is_fraud": false,
+      "count": 326,
+      "approved": 0.7546,
+      "reviewed": 0.2331,
+      "declined": 0.0123
+    },
+    "new_account": {
+      "is_fraud": true,
+      "count": 32,
+      "approved": 0.0,
+      "reviewed": 0.0625,
+      "declined": 0.9375
+    },
+    "routine": {
+      "is_fraud": false,
+      "count": 6691,
+      "approved": 0.9783,
+      "reviewed": 0.0205,
+      "declined": 0.0012
+    },
+    "transfer_funnel": {
+      "is_fraud": true,
+      "count": 17,
+      "approved": 0.0,
+      "reviewed": 0.4706,
+      "declined": 0.5294
+    },
+    "travel": {
+      "is_fraud": false,
+      "count": 454,
+      "approved": 0.9493,
+      "reviewed": 0.0419,
+      "declined": 0.0088
+    }
+  },
+  "legitimate_by_country": {
+    "AU": {
+      "count": 357,
+      "reviewed": 0.0476,
+      "declined": 0.0056
+    },
+    "BR": {
+      "count": 184,
+      "reviewed": 0.0272,
+      "declined": 0.0054
+    },
+    "CA": {
+      "count": 621,
+      "reviewed": 0.0274,
+      "declined": 0.0032
+    },
+    "DE": {
+      "count": 681,
+      "reviewed": 0.0294,
+      "declined": 0.0015
+    },
+    "FR": {
+      "count": 455,
+      "reviewed": 0.0418,
+      "declined": 0.0
+    },
+    "GB": {
+      "count": 762,
+      "reviewed": 0.0394,
+      "declined": 0.0039
+    },
+    "IN": {
+      "count": 815,
+      "reviewed": 0.0491,
+      "declined": 0.0025
+    },
+    "JP": {
+      "count": 355,
+      "reviewed": 0.0423,
+      "declined": 0.0028
+    },
+    "MX": {
+      "count": 210,
+      "reviewed": 0.0476,
+      "declined": 0.0
+    },
+    "US": {
+      "count": 3365,
+      "reviewed": 0.0374,
+      "declined": 0.0027
+    }
+  },
+  "legitimate_by_currency": {
+    "AUD": {
+      "count": 352,
+      "reviewed": 0.0483,
+      "declined": 0.0028
+    },
+    "CAD": {
+      "count": 627,
+      "reviewed": 0.0271,
+      "declined": 0.0048
+    },
+    "EUR": {
+      "count": 1135,
+      "reviewed": 0.0352,
+      "declined": 0.0018
+    },
+    "GBP": {
+      "count": 770,
+      "reviewed": 0.039,
+      "declined": 0.0039
+    },
+    "INR": {
+      "count": 825,
+      "reviewed": 0.0485,
+      "declined": 0.0012
+    },
+    "JPY": {
+      "count": 345,
+      "reviewed": 0.0435,
+      "declined": 0.0029
+    },
+    "USD": {
+      "count": 3751,
+      "reviewed": 0.0373,
+      "declined": 0.0027
+    }
+  },
+  "temporal_cv_pr_auc": [
+    0.6669,
+    0.6504,
+    0.6872,
+    0.729
+  ],
+  "random_split_metrics": {
+    "precision": 0.8015,
+    "recall": 0.5505,
+    "f1_score": 0.6527,
+    "roc_auc": 0.951,
+    "pr_auc": 0.6538,
+    "matthews_corrcoef": 0.6575,
+    "brier_score": 0.0125,
+    "false_positive_rate": 0.0035,
+    "false_negative_rate": 0.4495,
+    "specificity": 0.9965,
+    "confusion_matrix": {
+      "true_negatives": 7775,
+      "false_positives": 27,
+      "false_negatives": 89,
+      "true_positives": 109
+    },
+    "total_evaluated": 8000,
+    "actual_fraud_count": 198,
+    "predicted_fraud_count": 136
+  },
+  "probes": [
+    {
+      "case": "Legitimate $2,200 laptop",
+      "expectation": "not_declined",
+      "ml_probability": 0.0026,
+      "hybrid_score": 0.0769,
+      "action": "APPROVE",
+      "met": true
+    },
+    {
+      "case": "Legitimate hotel in France",
+      "expectation": "not_declined",
+      "ml_probability": 0.0021,
+      "hybrid_score": 0.0021,
+      "action": "APPROVE",
+      "met": true
+    },
+    {
+      "case": "5,000 JPY groceries",
+      "expectation": "not_declined",
+      "ml_probability": 0.0003,
+      "hybrid_score": 0.0003,
+      "action": "APPROVE",
+      "met": true
+    },
+    {
+      "case": "2,500 INR groceries",
+      "expectation": "not_declined",
+      "ml_probability": 0.0003,
+      "hybrid_score": 0.0003,
+      "action": "APPROVE",
+      "met": true
+    },
+    {
+      "case": "Legitimate $6,500 trip",
+      "expectation": "not_declined",
+      "ml_probability": 0.0011,
+      "hybrid_score": 0.35,
+      "action": "REVIEW",
+      "met": true
+    },
+    {
+      "case": "Retail purchase in Brazil",
+      "expectation": "not_declined",
+      "ml_probability": 0.0006,
+      "hybrid_score": 0.0006,
+      "action": "APPROVE",
+      "met": true
+    },
+    {
+      "case": "Card testing burst",
+      "expectation": "not_approved",
+      "ml_probability": 0.9431,
+      "hybrid_score": 1.0,
+      "action": "DECLINE",
+      "met": true
+    },
+    {
+      "case": "Night account takeover",
+      "expectation": "not_approved",
+      "ml_probability": 0.7079,
+      "hybrid_score": 1.0,
+      "action": "DECLINE",
+      "met": true
+    },
+    {
+      "case": "New account crypto purchase",
+      "expectation": "not_approved",
+      "ml_probability": 0.9774,
+      "hybrid_score": 1.0,
+      "action": "DECLINE",
+      "met": true
+    }
+  ]
+}

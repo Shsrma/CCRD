@@ -4,7 +4,7 @@ Unit tests for CCRD Rules Engine and individual fraud rules.
 
 import pytest
 from ml.preprocessing.schema import B2BTransaction, MerchantCategory
-from backend.app.rules_engine import (
+from app.rules_engine import (
     RulesEngine,
     HighAmountRule,
     HighVelocityRule,

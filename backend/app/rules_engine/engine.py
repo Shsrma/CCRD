@@ -3,9 +3,11 @@ Rules Engine coordinator for CCRD Fraud Intelligence Platform.
 Executes configured rules in sequence, aggregates triggered results, and produces reason codes.
 """
 
-from typing import List, Dict, Any, Tuple
-from backend.app.rules_engine.base import BaseRule, RuleResult
-from backend.app.rules_engine.rules import (
+from typing import Any, Dict, List, Optional, Tuple
+
+from app.rules_engine.base import BaseRule, RuleResult
+from app.rules_engine.config import RulesConfig
+from app.rules_engine.rules import (
     HighAmountRule,
     HighVelocityRule,
     UnusualNightHourRule,
@@ -20,19 +22,24 @@ class RulesEngine:
     Evaluates transactions across a registered collection of business fraud rules.
     """
 
-    def __init__(self, rules: List[BaseRule] = None):
-        if rules is not None:
-            self.rules = rules
-        else:
-            # Default production rule suite
-            self.rules = [
-                HighAmountRule(absolute_threshold=5000.0, ratio_threshold=8.0),
-                HighVelocityRule(velocity_threshold=5),
-                UnusualNightHourRule(amount_threshold=300.0),
-                MultipleFailedAttemptsRule(failure_threshold=3),
-                UntrustedDeviceRule(trust_threshold=0.25),
-                NewAccountHighRiskCategoryRule(max_age_days=14, min_amount=200.0),
-            ]
+    def __init__(self, rules: Optional[List[BaseRule]] = None):
+        self.rules = rules if rules is not None else self._build(RulesConfig())
+
+    @classmethod
+    def from_config(cls, config: RulesConfig) -> "RulesEngine":
+        """Build the rule suite using a tenant's parameters."""
+        return cls(cls._build(config))
+
+    @staticmethod
+    def _build(config: RulesConfig) -> List[BaseRule]:
+        return [
+            HighAmountRule(**config.high_amount.model_dump()),
+            HighVelocityRule(**config.high_velocity.model_dump()),
+            UnusualNightHourRule(**config.unusual_night_hour.model_dump()),
+            MultipleFailedAttemptsRule(**config.failed_attempts.model_dump()),
+            UntrustedDeviceRule(**config.untrusted_device.model_dump()),
+            NewAccountHighRiskCategoryRule(**config.new_account_high_risk.model_dump()),
+        ]
 
     def evaluate(self, transaction: Any) -> Tuple[List[RuleResult], float]:
         """
@@ -61,6 +68,8 @@ class RulesEngine:
                 "name": rule.name,
                 "description": rule.description,
                 "enabled": rule.enabled,
+                "severity": rule.max_severity,
+                "score_boost": rule.max_risk_boost,
             }
             for rule in self.rules
         ]

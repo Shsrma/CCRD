@@ -4,8 +4,13 @@ Defines models for raw incoming merchant transactions, normalized vectors, and s
 """
 
 from enum import Enum
-from typing import Optional, List
-from pydantic import BaseModel, Field, field_validator, ConfigDict
+from typing import List, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from ml.preprocessing.currency import to_usd
+
+MAX_AMOUNT_USD = 1_000_000.0
 
 
 class MerchantCategory(str, Enum):
@@ -38,6 +43,7 @@ class B2BTransaction(BaseModel):
     """
     model_config = ConfigDict(
         use_enum_values=True,
+        validate_default=True,
         json_schema_extra={
             "example": {
                 "transaction_reference": "tx_a1b2c3d4e5f6",
@@ -64,8 +70,8 @@ class B2BTransaction(BaseModel):
     amount: float = Field(
         ...,
         gt=0.0,
-        le=1_000_000.0,
-        description="Transaction amount in major currency units"
+        le=1_000_000_000.0,
+        description="Transaction amount in major units of `currency` (at most 1,000,000 USD)"
     )
     currency: CurrencyCode = Field(
         default=CurrencyCode.USD,
@@ -83,13 +89,13 @@ class B2BTransaction(BaseModel):
     )
     country: str = Field(
         default="US",
-        min_length=2,
-        max_length=2,
-        description="2-letter ISO 3166-1 alpha-2 country code"
+        pattern=r"^[A-Za-z]{2}$",
+        description="2-letter ISO 3166-1 alpha-2 country code of the transaction",
     )
     customer_age_days: int = Field(
         ...,
         ge=0,
+        le=36_500,
         description="Account tenure in days"
     )
     transactions_last_hour: int = Field(
@@ -101,7 +107,8 @@ class B2BTransaction(BaseModel):
     average_transaction_amount: float = Field(
         ...,
         ge=0.0,
-        description="Customer historical 30-day average transaction amount"
+        le=1_000_000_000.0,
+        description="Customer's 30-day average transaction amount, in the same currency as amount"
     )
     failed_transactions_last_day: int = Field(
         ...,
@@ -125,9 +132,26 @@ class B2BTransaction(BaseModel):
     @classmethod
     def validate_reference(cls, v: str) -> str:
         v = v.strip()
-        if not v:
-            raise ValueError("transaction_reference cannot be empty")
+        if len(v) < 6:
+            raise ValueError("transaction_reference must have at least 6 non-blank characters")
         return v
+
+    @model_validator(mode="after")
+    def validate_amount_limit(self) -> "B2BTransaction":
+        # The limit applies to value, not to the number: 1,000,000 JPY is an ordinary purchase.
+        if self.amount_usd > MAX_AMOUNT_USD:
+            raise ValueError("amount must not exceed the equivalent of 1,000,000 USD")
+        return self
+
+    @property
+    def amount_usd(self) -> float:
+        """Amount in the canonical currency used by rules and model."""
+        return to_usd(self.amount, self.currency)
+
+    @property
+    def average_amount_usd(self) -> float:
+        """Customer average in the canonical currency."""
+        return to_usd(self.average_transaction_amount, self.currency)
 
 
 class RiskLevel(str, Enum):
@@ -149,10 +173,13 @@ class TransactionScoreResponse(BaseModel):
     model_config = ConfigDict(use_enum_values=True)
 
     transaction_reference: str
-    risk_score: float = Field(..., ge=0.0, le=1.0, description="Calibrated risk index between 0.0 and 1.0")
+    risk_score: float = Field(..., ge=0.0, le=1.0, description="Hybrid risk index between 0.0 and 1.0")
     risk_level: RiskLevel
     recommended_action: RecommendedAction
     reason_codes: List[str] = Field(default_factory=list, description="Audit reason codes explaining decision")
     triggered_rules: List[str] = Field(default_factory=list, description="Names of triggered deterministic rules")
     model_version: str = Field(..., description="Version of the ML model used for scoring")
+    scoring_mode: Literal["hybrid", "rules_only"] = Field(
+        default="hybrid", description="rules_only means that no ML model contributed to this score"
+    )
     is_synthetic_evaluation: bool = Field(default=True, description="Disclaimer flag indicating synthetic evaluation")

@@ -1,235 +1,281 @@
+"""Synthetic transaction generator with deliberately overlapping classes.
+
+DISCLAIMER: every record is synthetic. Scores obtained on this data describe how well a model
+recovers the assumptions written below. They are not evidence of real-world fraud detection.
+
+Design rules:
+
+* Both classes are drawn from the same pool of customers, countries and currencies.
+* No feature range belongs to one class only. Legitimate customers also buy laptops, travel, mistype
+  PINs, use new phones and shop in bursts; some fraud looks almost ordinary.
+* The share of evasive fraud grows over time, so a temporal split is harder than a random one.
+* Optional label noise imitates undetected fraud and mistaken disputes.
+
+``scenario``, ``customer_id`` and ``event_time`` describe how a row was made. They are for splitting
+and analysis only and must never be used as model inputs.
 """
-Synthetic Transaction Data Generator for CCRD Fraud Intelligence Platform.
 
-Generates realistic legitimate and fraudulent transaction records across multiple
-fraud archetypes (velocity attacks, account takeover, high-risk new account, transfer funnel).
-All generated records adhere to the B2B interpretable transaction schema.
+from datetime import datetime, timedelta
+from typing import Any, Dict, Tuple
 
-DISCLAIMER: All generated records are strictly synthetic and for demonstration / testing purposes.
-"""
-
-import uuid
 import numpy as np
 import pandas as pd
-from typing import Dict, Any, Tuple, Optional
 
+from ml.preprocessing.currency import COUNTRY_CURRENCY, USD_PER_UNIT
 
 SYNTHETIC_DATA_DISCLAIMER = (
-    "NOTICE: This dataset consists entirely of synthetically generated transactions "
-    "for machine learning research, demonstration, and benchmarking. "
-    "It does not contain real cardholder, payment, or banking information."
+    "All data is synthetic and was generated for demonstration. It contains no real cardholder, "
+    "payment or banking information, and results on it do not indicate real-world performance."
 )
+
+CATEGORIES = [
+    "retail",
+    "grocery",
+    "travel",
+    "electronics",
+    "digital_goods",
+    "gaming",
+    "crypto",
+    "transfer",
+]
+COUNTRIES = ["US", "GB", "DE", "CA", "FR", "IN", "AU", "JP", "BR", "MX"]
+COUNTRY_PROBS = [0.45, 0.10, 0.08, 0.07, 0.06, 0.10, 0.05, 0.05, 0.02, 0.02]
+
+# Waking-hours curve, peaking in the afternoon.
+_DAY_WEIGHTS = np.array(
+    [1, 0.5, 0.3, 0.2, 0.2, 0.5, 1, 2, 4, 6, 7, 8, 8.5, 8, 7.5, 8, 8.5, 9, 8, 6, 5, 4, 2.5, 1.5]
+)
+_DAY_PROBS = _DAY_WEIGHTS / _DAY_WEIGHTS.sum()
+
+START_TIME = datetime(2025, 1, 1)
+PERIOD_DAYS = 180
+
+# Share of fraud wrongly recorded as legitimate, and of legitimate wrongly recorded as fraud.
+UNDETECTED_FRAUD_RATE = 0.03
+FALSE_DISPUTE_RATE = 0.0005
 
 
 class SyntheticTransactionGenerator:
-    """
-    Parametric synthetic transaction generator producing realistic legitimate
-    and fraudulent financial transactions.
-    """
+    """Reproducible generator: the same seed and arguments give the same data."""
 
-    CATEGORIES = [
-        "retail", "grocery", "travel", "electronics",
-        "digital_goods", "gaming", "crypto", "transfer"
-    ]
-    CATEGORY_PROBS_LEGIT = [0.32, 0.28, 0.10, 0.10, 0.08, 0.04, 0.04, 0.04]
-    CATEGORY_PROBS_FRAUD = [0.08, 0.04, 0.12, 0.28, 0.20, 0.12, 0.10, 0.06]
-
-    COUNTRIES = ["US", "GB", "DE", "CA", "FR", "IN", "AU", "BR", "JP", "MX"]
-    COUNTRY_PROBS_LEGIT = [0.75, 0.06, 0.04, 0.04, 0.03, 0.03, 0.02, 0.01, 0.01, 0.01]
-    COUNTRY_PROBS_FRAUD = [0.40, 0.10, 0.08, 0.08, 0.07, 0.08, 0.05, 0.06, 0.04, 0.04]
-
-    def __init__(self, random_seed: int = 42):
-        """Initialize generator with reproducible seed."""
+    def __init__(self, random_seed: int = 42, customers: int = 4000):
         self.random_seed = random_seed
         self.rng = np.random.default_rng(random_seed)
+        self._customers = [self._new_customer(i) for i in range(customers)]
+
+    # --- Customers and shared helpers ------------------------------------------------------------
+
+    def _new_customer(self, customer_id: int) -> Dict[str, Any]:
+        rng = self.rng
+        country = str(rng.choice(COUNTRIES, p=COUNTRY_PROBS))
+        is_new = rng.random() < 0.08
+        return {
+            "id": customer_id,
+            "country": country,
+            "currency": COUNTRY_CURRENCY.get(country, "USD"),
+            "average_usd": float(np.clip(rng.lognormal(3.9, 0.7), 5, 2000)),
+            "initial_age_days": int(rng.integers(0, 30) if is_new else rng.integers(30, 2500)),
+            "device_trust": float(rng.beta(7, 2)),
+            # Shift workers and night owls.
+            "hour_shift": int(rng.integers(8, 14)) if rng.random() < 0.08 else 0,
+        }
+
+    def _choose(self, values, probs=None):
+        return self.rng.choice(values, p=probs)
+
+    def _count(self, probs) -> int:
+        return int(self.rng.choice(len(probs), p=probs))
+
+    def _hour(self, customer: Dict[str, Any]) -> int:
+        return int((self.rng.choice(24, p=_DAY_PROBS) + customer["hour_shift"]) % 24)
+
+    def _trust(self, customer: Dict[str, Any]) -> float:
+        if self.rng.random() < 0.08:  # new phone, VPN or private browsing
+            return float(self.rng.uniform(0.08, 0.60))
+        return float(customer["device_trust"] + self.rng.normal(0, 0.06))
+
+    def _finish(
+        self,
+        tx_id: int,
+        label: int,
+        scenario: str,
+        customer: Dict[str, Any],
+        day: float,
+        amount_usd: float,
+        average_usd: float,
+        category: str,
+        velocity: int,
+        failures: int,
+        trust: float,
+        hour: int,
+        country: str | None = None,
+        currency: str | None = None,
+        age_days: int | None = None,
+    ) -> Dict[str, Any]:
+        country = country or customer["country"]
+        currency = currency or customer["currency"]
+        rate = USD_PER_UNIT[currency]
+        digits = 0 if currency == "JPY" else 2
+        smallest = 1.0 if currency == "JPY" else 0.5
+        age = customer["initial_age_days"] + int(day) if age_days is None else age_days
+        return {
+            "transaction_reference": f"tx_{tx_id:08d}_{int(self.rng.integers(16**6)):06x}",
+            "amount": max(smallest, round(min(amount_usd, 50_000.0) / rate, digits)),
+            "currency": currency,
+            "merchant_category": category,
+            "transaction_hour": hour,
+            "country": country,
+            "customer_age_days": age,
+            "transactions_last_hour": velocity,
+            "average_transaction_amount": max(smallest, round(average_usd / rate, digits)),
+            "failed_transactions_last_day": failures,
+            "device_trust_score": round(float(np.clip(trust, 0.01, 0.99)), 3),
+            "event_time": START_TIME + timedelta(days=int(day), hours=hour),
+            "customer_id": customer["id"],
+            "scenario": scenario,
+            "is_fraud": label,
+        }
+
+    def _context(self) -> Tuple[Dict[str, Any], float]:
+        customer = self._customers[int(self.rng.integers(len(self._customers)))]
+        return customer, float(self.rng.uniform(0, PERIOD_DAYS))
+
+    # --- Legitimate behaviour --------------------------------------------------------------------
 
     def generate_legitimate_transaction(self, tx_id: int) -> Dict[str, Any]:
-        """Generate a single legitimate transaction adhering to normal consumer patterns."""
         rng = self.rng
-
-        # Circadian distribution for hour: peaks around 12:00-19:00, trough at 01:00-05:00
-        hour_weights = [
-            1, 0.5, 0.3, 0.2, 0.2, 0.5, 1, 2, 4, 6, 7, 8,
-            8.5, 8, 7.5, 8, 8.5, 9, 8, 6, 5, 4, 2.5, 1.5
-        ]
-        hour_probs = np.array(hour_weights) / sum(hour_weights)
-        transaction_hour = int(rng.choice(24, p=hour_probs))
-
-        # Baseline average spend: log-normal with median ~$45
-        avg_amount = float(np.round(rng.lognormal(mean=3.7, sigma=0.55), 2))
-        avg_amount = max(5.0, min(avg_amount, 2500.0))
-
-        # Current transaction amount varies reasonably around average
-        amount_ratio = float(rng.lognormal(mean=0.0, sigma=0.35))
-        amount = float(np.round(avg_amount * amount_ratio, 2))
-        amount = max(1.50, min(amount, 8000.0))
-
-        # Merchant category & country
-        merchant_category = str(rng.choice(self.CATEGORIES, p=self.CATEGORY_PROBS_LEGIT))
-        country = str(rng.choice(self.COUNTRIES, p=self.COUNTRY_PROBS_LEGIT))
-
-        # Account age: established account (30 to 1800 days)
-        customer_age_days = int(rng.integers(15, 1800))
-
-        # Velocity: mostly 0, occasionally 1 or 2
-        transactions_last_hour = int(rng.choice([0, 1, 2, 3], p=[0.82, 0.14, 0.035, 0.005]))
-
-        # Failed transactions last day: mostly 0
-        failed_transactions = int(rng.choice([0, 1, 2], p=[0.94, 0.055, 0.005]))
-
-        # Device trust: high (Beta distribution Beta(7, 2), median ~0.82)
-        device_trust = float(np.round(rng.beta(7.0, 2.0), 3))
-        device_trust = max(0.20, min(device_trust, 0.99))
-
-        return {
-            "transaction_reference": f"tx_{uuid.uuid4().hex[:12]}",
-            "amount": amount,
-            "currency": "USD",
-            "merchant_category": merchant_category,
-            "transaction_hour": transaction_hour,
-            "country": country,
-            "customer_age_days": customer_age_days,
-            "transactions_last_hour": transactions_last_hour,
-            "average_transaction_amount": avg_amount,
-            "failed_transactions_last_day": failed_transactions,
-            "device_trust_score": device_trust,
-            "is_fraud": 0,
+        customer, day = self._context()
+        average = customer["average_usd"]
+        scenario = str(
+            self._choose(["routine", "high_value", "travel", "burst"], [0.86, 0.04, 0.06, 0.04])
+        )
+        row: Dict[str, Any] = {
+            "amount_usd": average * rng.lognormal(0.0, 0.6),
+            "category": str(
+                self._choose(CATEGORIES, [0.31, 0.27, 0.09, 0.10, 0.09, 0.05, 0.04, 0.05])
+            ),
+            "velocity": self._count([0.80, 0.14, 0.04, 0.015, 0.005]),
+            "failures": self._count([0.90, 0.07, 0.02, 0.007, 0.003]),
+            "trust": self._trust(customer),
+            "hour": self._hour(customer),
         }
+        if scenario == "high_value":  # laptop, furniture, flights, tuition
+            row["amount_usd"] = max(400.0, average * rng.lognormal(np.log(12), 0.7))
+            row["category"] = str(
+                self._choose(["electronics", "travel", "retail", "transfer"], [0.4, 0.3, 0.2, 0.1])
+            )
+        elif scenario == "travel":
+            country = str(self._choose([c for c in COUNTRIES if c != customer["country"]]))
+            pays_local = country in COUNTRY_CURRENCY and rng.random() < 0.75
+            row.update(
+                country=country,
+                currency=COUNTRY_CURRENCY[country] if pays_local else customer["currency"],
+                amount_usd=average * rng.lognormal(0.6, 0.8),
+                category=str(
+                    self._choose(["travel", "retail", "grocery", "electronics"], [0.5, 0.25, 0.2, 0.05])
+                ),
+                hour=int(rng.integers(0, 24)),
+            )
+        elif scenario == "burst":  # holiday shopping, several baskets
+            row["velocity"] = int(rng.integers(3, 9))
+        return self._finish(tx_id, 0, scenario, customer, day, average_usd=average, **row)
+
+    # --- Fraud -----------------------------------------------------------------------------------
 
     def generate_fraudulent_transaction(self, tx_id: int) -> Dict[str, Any]:
-        """
-        Generate a single fraudulent transaction based on one of 4 realistic fraud archetypes:
-        1. Velocity / Card Testing Attack
-        2. Account Takeover (ATO) Bustout
-        3. High-Risk Category New Account Fraud
-        4. Rapid Transfer / Funnel
-        """
         rng = self.rng
-        archetype = int(rng.choice([1, 2, 3, 4], p=[0.30, 0.30, 0.25, 0.15]))
+        customer, day = self._context()
+        average = customer["average_usd"]
+        evasive = 0.15 + 0.20 * day / PERIOD_DAYS  # fraudsters adapt over the period
+        others = np.array([0.29, 0.34, 0.21, 0.16]) * (1 - evasive)
+        scenario = str(
+            self._choose(
+                ["card_testing", "account_takeover", "new_account", "transfer_funnel", "evasive"],
+                [*others, 1 - others.sum()],
+            )
+        )
+        row: Dict[str, Any] = {"hour": int(rng.integers(0, 24)), "average_usd": average}
 
-        if archetype == 1:
-            # --- Archetype 1: Velocity / Card Testing ---
-            # Low amount, high rapid attempts, multiple failures, low device trust
-            amount = float(np.round(rng.uniform(1.0, 25.0), 2))
-            avg_amount = float(np.round(rng.uniform(20.0, 150.0), 2))
-            transactions_last_hour = int(rng.integers(4, 15))
-            failed_transactions = int(rng.integers(2, 7))
-            device_trust = float(np.round(rng.uniform(0.05, 0.35), 3))
-            transaction_hour = int(rng.integers(0, 24))
-            customer_age_days = int(rng.integers(1, 400))
-            category = str(rng.choice(["digital_goods", "retail", "gaming"]))
-            country = str(rng.choice(self.COUNTRIES, p=self.COUNTRY_PROBS_FRAUD))
+        if scenario == "card_testing":
+            row.update(
+                amount_usd=rng.lognormal(np.log(6), 0.9),
+                velocity=int(1 + rng.poisson(4)),
+                failures=int(rng.poisson(2)),
+                trust=rng.beta(2.5, 4),
+                category=str(self._choose(["digital_goods", "retail", "gaming"])),
+            )
+        elif scenario == "account_takeover":
+            row.update(
+                amount_usd=average * rng.lognormal(np.log(6), 0.8),
+                velocity=self._count([0.35, 0.30, 0.20, 0.10, 0.05]),
+                failures=int(rng.poisson(0.9)),
+                trust=rng.beta(2.2, 4),
+                hour=int(rng.integers(0, 6)) if rng.random() < 0.4 else self._hour(customer),
+                category=str(
+                    self._choose(["electronics", "travel", "crypto", "digital_goods", "retail"])
+                ),
+            )
+            if rng.random() < 0.25:
+                row["country"] = str(self._choose(COUNTRIES))
+        elif scenario == "new_account":
+            amount = rng.lognormal(np.log(350), 0.8)
+            row.update(
+                amount_usd=amount,
+                average_usd=amount * rng.uniform(0.3, 1.1),
+                velocity=self._count([0.35, 0.35, 0.20, 0.10]),
+                failures=int(rng.poisson(0.6)),
+                trust=rng.beta(3, 3.5),
+                age_days=int(rng.integers(0, 25)),
+                category=str(self._choose(["crypto", "electronics", "digital_goods", "gaming"])),
+            )
+        elif scenario == "transfer_funnel":
+            row.update(
+                amount_usd=average * rng.lognormal(np.log(4), 0.7),
+                velocity=int(rng.poisson(2.5)),
+                failures=int(rng.poisson(0.5)),
+                trust=rng.beta(3, 3.5),
+                category=str(self._choose(["transfer", "crypto"])),
+            )
+        else:  # evasive: normal hours, modest amounts, a plausible device
+            row.update(
+                amount_usd=average * rng.lognormal(np.log(2), 0.6),
+                velocity=self._count([0.65, 0.25, 0.10]),
+                failures=self._count([0.80, 0.15, 0.05]),
+                trust=rng.beta(5, 3),
+                hour=self._hour(customer),
+                category=str(
+                    self._choose(CATEGORIES, [0.20, 0.05, 0.10, 0.25, 0.18, 0.08, 0.07, 0.07])
+                ),
+            )
+        return self._finish(tx_id, 1, scenario, customer, day, **row)
 
-        elif archetype == 2:
-            # --- Archetype 2: Account Takeover (ATO) / Bustout ---
-            # Normal historical customer baseline, but sudden large transaction at unusual hour
-            avg_amount = float(np.round(rng.lognormal(mean=3.5, sigma=0.4), 2))
-            # Massive spike ratio: 5x to 25x typical spend
-            spike_multiplier = float(rng.uniform(5.0, 20.0))
-            amount = float(np.round(avg_amount * spike_multiplier, 2))
-            amount = max(350.0, min(amount, 12000.0))
-            # Unusual night hours: 01:00 - 05:00
-            transaction_hour = int(rng.choice([0, 1, 2, 3, 4, 5, 23]))
-            # New/unrecognized device
-            device_trust = float(np.round(rng.uniform(0.02, 0.28), 3))
-            # Established account being taken over
-            customer_age_days = int(rng.integers(90, 1500))
-            transactions_last_hour = int(rng.choice([1, 2, 3, 4], p=[0.4, 0.3, 0.2, 0.1]))
-            failed_transactions = int(rng.choice([1, 2, 3], p=[0.5, 0.3, 0.2]))
-            category = str(rng.choice(["electronics", "travel", "crypto", "digital_goods"]))
-            country = str(rng.choice(["MX", "BR", "IN", "DE", "FR", "US"]))
-
-        elif archetype == 3:
-            # --- Archetype 3: High-Risk New Account Fraud ---
-            # Brand new account purchasing high-liquidity goods
-            customer_age_days = int(rng.integers(0, 7))
-            amount = float(np.round(rng.uniform(250.0, 2500.0), 2))
-            avg_amount = float(np.round(amount * rng.uniform(0.7, 1.1), 2))
-            category = str(rng.choice(["crypto", "electronics", "digital_goods", "gaming"]))
-            device_trust = float(np.round(rng.uniform(0.10, 0.45), 3))
-            transactions_last_hour = int(rng.integers(1, 5))
-            failed_transactions = int(rng.choice([0, 1, 2], p=[0.4, 0.4, 0.2]))
-            transaction_hour = int(rng.integers(0, 24))
-            country = str(rng.choice(self.COUNTRIES, p=self.COUNTRY_PROBS_FRAUD))
-
-        else:
-            # --- Archetype 4: Rapid Transfer / Funnel ---
-            category = str(rng.choice(["transfer", "crypto"]))
-            amount = float(np.round(rng.uniform(150.0, 3000.0), 2))
-            avg_amount = float(np.round(rng.uniform(40.0, 200.0), 2))
-            transactions_last_hour = int(rng.integers(3, 9))
-            failed_transactions = int(rng.integers(0, 3))
-            device_trust = float(np.round(rng.uniform(0.08, 0.35), 3))
-            customer_age_days = int(rng.integers(5, 300))
-            transaction_hour = int(rng.integers(0, 24))
-            country = str(rng.choice(self.COUNTRIES, p=self.COUNTRY_PROBS_FRAUD))
-
-        return {
-            "transaction_reference": f"tx_{uuid.uuid4().hex[:12]}",
-            "amount": amount,
-            "currency": "USD",
-            "merchant_category": category,
-            "transaction_hour": transaction_hour,
-            "country": country,
-            "customer_age_days": customer_age_days,
-            "transactions_last_hour": transactions_last_hour,
-            "average_transaction_amount": avg_amount,
-            "failed_transactions_last_day": failed_transactions,
-            "device_trust_score": device_trust,
-            "is_fraud": 1,
-        }
+    # --- Datasets --------------------------------------------------------------------------------
 
     def generate_dataset(
-        self,
-        total_samples: int = 50000,
-        fraud_ratio: float = 0.025
+        self, total_samples: int = 50_000, fraud_ratio: float = 0.025, label_noise: bool = False
     ) -> pd.DataFrame:
-        """
-        Generate a full DataFrame of synthetic transactions with a specified fraud ratio.
-
-        Args:
-            total_samples: Total number of records to generate.
-            fraud_ratio: Proportion of fraudulent records (default: 2.5%).
-
-        Returns:
-            pd.DataFrame with generated records and synthetic disclaimer in attrs.
-        """
-        num_fraud = int(total_samples * fraud_ratio)
+        """Generate a shuffled dataset. ``is_fraud`` is the recorded label, ``true_fraud`` the truth."""
+        num_fraud = round(total_samples * fraud_ratio)
         num_legit = total_samples - num_fraud
-
-        records = []
-        for i in range(num_legit):
-            records.append(self.generate_legitimate_transaction(i))
-
-        for i in range(num_fraud):
-            records.append(self.generate_fraudulent_transaction(num_legit + i))
-
-        df = pd.DataFrame(records)
-        # Shuffle records to mix legitimate and fraudulent rows
+        rows = [self.generate_legitimate_transaction(i) for i in range(num_legit)]
+        rows += [self.generate_fraudulent_transaction(num_legit + i) for i in range(num_fraud)]
+        df = pd.DataFrame(rows)
+        df["true_fraud"] = df["is_fraud"]
+        if label_noise:
+            draw = self.rng.random(len(df))
+            undetected = (df["true_fraud"] == 1) & (draw < UNDETECTED_FRAUD_RATE)
+            disputed = (df["true_fraud"] == 0) & (draw < FALSE_DISPUTE_RATE)
+            df.loc[undetected, "is_fraud"] = 0
+            df.loc[disputed, "is_fraud"] = 1
         df = df.sample(frac=1.0, random_state=self.random_seed).reset_index(drop=True)
         df.attrs["disclaimer"] = SYNTHETIC_DATA_DISCLAIMER
-        df.attrs["synthetic"] = True
         return df
 
-    def generate_train_test_split(
-        self,
-        total_samples: int = 50000,
-        fraud_ratio: float = 0.025,
-        test_size: float = 0.2
-    ) -> Tuple[pd.DataFrame, pd.DataFrame]:
-        """
-        Generate stratified train and test synthetic datasets.
 
-        Returns:
-            Tuple of (train_df, test_df)
-        """
-        train_samples = int(total_samples * (1.0 - test_size))
-        test_samples = total_samples - train_samples
-
-        train_gen = SyntheticTransactionGenerator(random_seed=self.random_seed)
-        test_gen = SyntheticTransactionGenerator(random_seed=self.random_seed + 999)
-
-        train_df = train_gen.generate_dataset(train_samples, fraud_ratio)
-        test_df = test_gen.generate_dataset(test_samples, fraud_ratio)
-
-        return train_df, test_df
+def temporal_split(df: pd.DataFrame, test_size: float = 0.2) -> Tuple[pd.DataFrame, pd.DataFrame]:
+    """Split so that every training row is strictly older than every test row."""
+    cutoff = df["event_time"].quantile(1 - test_size)
+    ordered = df.sort_values("event_time", kind="stable")
+    train = ordered[ordered["event_time"] < cutoff]
+    test = ordered[ordered["event_time"] >= cutoff]
+    return train.reset_index(drop=True), test.reset_index(drop=True)

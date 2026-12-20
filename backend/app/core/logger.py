@@ -1,85 +1,52 @@
-"""
-Logging configuration for the application.
-Enhanced with ML-specific logging capabilities.
-"""
+"""Logging configuration: console plus a rotating file under ``<project root>/logs``."""
 
 import logging
 import logging.config
+
+from app import PROJECT_ROOT
 from app.core.config import get_settings
-import os
 
-settings = get_settings()
+LOG_DIR = PROJECT_ROOT / "logs"
 
 
-def configure_logging():
-    """Configure structured logging for the application."""
-    
-    # Create logs directory if it doesn't exist
-    os.makedirs("logs", exist_ok=True)
-    
-    logging_config = {
-        "version": 1,
-        "disable_existing_loggers": False,
-        "formatters": {
-            "standard": {
-                "format": "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
-            },
-            "detailed": {
-                "format": "%(asctime)s - %(name)s - %(levelname)s - %(filename)s:%(lineno)d - %(funcName)s() - %(message)s"
-            },
-            "ml_formatter": {
-                "format": "%(asctime)s - ML - %(levelname)s - %(message)s"
-            },
-        },
-        "handlers": {
-            "console": {
-                "class": "logging.StreamHandler",
-                "level": settings.log_level,
-                "formatter": "standard",
-                "stream": "ext://sys.stdout",
-            },
-            "file": {
-                "class": "logging.handlers.RotatingFileHandler",
-                "level": settings.log_level,
-                "formatter": "detailed",
-                "filename": "logs/app.log",
-                "maxBytes": 10485760,  # 10 MB
-                "backupCount": 5,
-            },
-            "ml_file": {
-                "class": "logging.handlers.RotatingFileHandler",
-                "level": settings.log_level,
-                "formatter": "ml_formatter",
-                "filename": "logs/ml.log",
-                "maxBytes": 10485760,  # 10 MB
-                "backupCount": 5,
-            },
-        },
-        "loggers": {
-            "app": {
-                "level": settings.log_level,
-                "handlers": ["console", "file"],
-                "propagate": False,
-            },
-            "ml": {
-                "level": settings.log_level,
-                "handlers": ["console", "ml_file"],
-                "propagate": False,
-            },
-        },
-        "root": {
-            "level": settings.log_level,
-            "handlers": ["console", "file"],
-        },
+def configure_logging() -> logging.Logger:
+    settings = get_settings()
+    level = settings.log_level.upper()
+    handlers: dict = {
+        "console": {
+            "class": "logging.StreamHandler",
+            "formatter": "standard",
+            "stream": "ext://sys.stdout",
+        }
     }
-    
-    logging.config.dictConfig(logging_config)
+    # Tests log to the console only, so they never write to the developer's log files.
+    if settings.environment != "test":
+        LOG_DIR.mkdir(exist_ok=True)
+        handlers["file"] = {
+            "class": "logging.handlers.RotatingFileHandler",
+            "formatter": "detailed",
+            "filename": str(LOG_DIR / "app.log"),
+            "maxBytes": 10 * 1024 * 1024,
+            "backupCount": 5,
+            "encoding": "utf-8",
+        }
+
+    logging.config.dictConfig(
+        {
+            "version": 1,
+            "disable_existing_loggers": False,
+            "formatters": {
+                "standard": {"format": "%(asctime)s %(levelname)s %(name)s: %(message)s"},
+                "detailed": {
+                    "format": "%(asctime)s %(levelname)s %(name)s "
+                    "%(filename)s:%(lineno)d %(funcName)s(): %(message)s"
+                },
+            },
+            "handlers": handlers,
+            "loggers": {"app": {"level": level, "handlers": list(handlers), "propagate": False}},
+        }
+    )
     return logging.getLogger("app")
-
-
-def get_ml_logger():
-    """Get a logger specifically for ML operations."""
-    return logging.getLogger("ml")
 
 
 logger = configure_logging()

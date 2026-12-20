@@ -1,231 +1,166 @@
-"""
-Shared route dependencies (middleware-like functions for routes).
-Supports JWT session auth, B2B API Key auth (X-API-Key), and Multi-Tenant Isolation.
+"""Authentication, tenant resolution and authorization.
+
+Every protected route obtains its identity here. There is no anonymous fallback of any kind.
 """
 
-from typing import Optional, List
-from dataclasses import dataclass
-import json
-from datetime import datetime
-from fastapi import Depends, HTTPException, status, Header
-from fastapi.security import OAuth2PasswordBearer
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import timedelta
+
+from fastapi import Depends, Header
+from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
+from app.core.clock import utcnow
 from app.core.config import get_settings
+from app.core.errors import ApiError, unauthorized
+from app.core.logger import logger
+from app.core.permissions import API_SERVICE, Permission, Role, has_permission
 from app.core.security import decode_token, hash_api_key
 from app.database.engine import get_db
-from app.models import User, Organization, TenantConfig, ApiKey
-from app.core.logger import logger
+from app.models import ApiKey, Organization, TenantConfig, User
+from app.rules_engine.config import RulesConfig
+from app.services.tenants import load_rules_config
 
-settings = get_settings()
-
-# OAuth2 scheme for Swagger UI (auto_error=False allows X-API-Key fallback)
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login", auto_error=False)
+# auto_error=False: this module raises its own 401s, in the API's error format.
+bearer_scheme = HTTPBearer(auto_error=False, description="JWT from POST /api/v1/auth/login")
+api_key_scheme = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 
 @dataclass
 class TenantContext:
-    """Holds tenant isolation context, user, active credentials, and tenant config."""
+    """The authenticated caller and the one tenant this request may touch."""
+
     organization: Organization
-    user: Optional[User] = None
-    api_key: Optional[ApiKey] = None
-    role: str = "analyst"
-    low_threshold: float = 0.30
-    high_threshold: float = 0.70
-    rules_config: dict = None
+    config: TenantConfig
+    role: str
+    user: User | None = None
+    api_key: ApiKey | None = None
+    rules_config: RulesConfig = field(default_factory=RulesConfig)
 
     @property
     def tenant_id(self) -> int:
         return self.organization.id
 
 
-def get_or_create_default_org(db: Session) -> Organization:
-    """Retrieves or provisions the default primary organization for seamless backward compatibility."""
-    org = db.query(Organization).filter(Organization.slug == "default").first()
-    if not org:
-        org = Organization(
-            name="Primary Merchant Default",
-            slug="default",
-            plan="enterprise",
-            is_active=True,
-        )
-        db.add(org)
-        db.flush()
+def get_current_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    db: Session = Depends(get_db),
+) -> User:
+    """Return the active user identified by a valid Bearer token, or raise 401."""
+    if credentials is None:
+        raise unauthorized("Authentication required", "not_authenticated")
 
+    settings = get_settings()
+    payload = decode_token(credentials.credentials, settings.secret_key, settings.algorithm)
+    user = db.query(User).filter(User.username == payload["sub"]).first()
+    if user is None or not user.is_active:
+        raise unauthorized("User account is not available", "invalid_token")
+    if payload.get("tv") != user.token_version:
+        raise unauthorized("Session has been revoked", "token_revoked")
+    return user
+
+
+def _build_context(
+    db: Session,
+    org: Organization,
+    role: str,
+    user: User | None = None,
+    api_key: ApiKey | None = None,
+) -> TenantContext:
+    config = org.config
+    if config is None:
         config = TenantConfig(
-            organization_id=org.id,
-            low_threshold=0.30,
-            high_threshold=0.70,
-            rules_config="{}",
+            organization_id=org.id, low_threshold=0.30, high_threshold=0.70, rules_config="{}"
         )
         db.add(config)
         db.commit()
-        db.refresh(org)
-    return org
-
-
-def get_current_user(
-    token: Optional[str] = Depends(oauth2_scheme),
-    db: Session = Depends(get_db)
-) -> User:
-    """Extract and validate current user from JWT token."""
-    if not token:
-        # Fallback: check if a default user exists for unauthenticated local endpoints
-        user = db.query(User).first()
-        if user:
-            return user
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Authentication required",
-        )
-
-    try:
-        payload = decode_token(token, settings.secret_key, settings.algorithm)
-        username = payload.get("sub")
-        
-        if not username:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid token: missing username",
-            )
-        
-        user = db.query(User).filter(User.username == username).first()
-        if not user:
-            logger.warning(f"Token for non-existent user: {username}")
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="User not found",
-            )
-        
-        if not user.is_active:
-            logger.warning(f"Inactive user attempted login: {username}")
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="User account is disabled",
-            )
-        
-        return user
-    
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Token validation error: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Could not validate token",
-        ) from e
-
-
-def get_current_user_optional(
-    token: Optional[str] = Depends(oauth2_scheme),
-    db: Session = Depends(get_db)
-) -> Optional[User]:
-    """Optional user extractor for endpoints allowing anonymous or API key callers."""
-    if not token:
-        return None
-    try:
-        return get_current_user(token=token, db=db)
-    except Exception:
-        return None
-
-
-
-def get_tenant_context(
-    x_api_key: Optional[str] = Header(None, alias="X-API-Key"),
-    token: Optional[str] = Depends(oauth2_scheme),
-    db: Session = Depends(get_db),
-) -> TenantContext:
-    """
-    Resolves the tenant context using either:
-    1. Programmatic API Key (X-API-Key: ccrd_live_...)
-    2. JWT Session Token (Authorization: Bearer <jwt>)
-    3. Default tenant fallback for graceful degradation in local demo mode.
-    """
-    # 1. API Key Auth
-    if x_api_key:
-        hashed = hash_api_key(x_api_key)
-        api_key = db.query(ApiKey).filter(
-            ApiKey.hashed_key == hashed,
-            ApiKey.is_active == True,
-        ).first()
-
-        if not api_key:
-            logger.warning("Invalid or revoked API key attempt")
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid or revoked API Key",
-            )
-
-        api_key.last_used_at = datetime.utcnow()
-        db.commit()
-
-        org = api_key.organization
-        config = org.config if org else None
-        low_th = config.low_threshold if config else 0.30
-        high_th = config.high_threshold if config else 0.70
-        rules_cfg = json.loads(config.rules_config) if config and config.rules_config else {}
-
-        return TenantContext(
-            organization=org,
-            user=None,
-            api_key=api_key,
-            role="api_service",
-            low_threshold=low_th,
-            high_threshold=high_th,
-            rules_config=rules_cfg,
-        )
-
-    # 2. JWT Session Auth
-    if token:
-        user = get_current_user(token=token, db=db)
-        org = user.organization
-        if not org:
-            org = get_or_create_default_org(db)
-            if user.organization_id is None:
-                user.organization_id = org.id
-                db.commit()
-
-        config = org.config
-        low_th = config.low_threshold if config else 0.30
-        high_th = config.high_threshold if config else 0.70
-        rules_cfg = json.loads(config.rules_config) if config and config.rules_config else {}
-
-        return TenantContext(
-            organization=org,
-            user=user,
-            api_key=None,
-            role=user.role,
-            low_threshold=low_th,
-            high_threshold=high_th,
-            rules_config=rules_cfg,
-        )
-
-    # 3. Default demo fallback
-    default_org = get_or_create_default_org(db)
-    config = default_org.config
-    low_th = config.low_threshold if config else 0.30
-    high_th = config.high_threshold if config else 0.70
-    rules_cfg = json.loads(config.rules_config) if config and config.rules_config else {}
-
     return TenantContext(
-        organization=default_org,
-        user=None,
-        api_key=None,
-        role="analyst",
-        low_threshold=low_th,
-        high_threshold=high_th,
-        rules_config=rules_cfg,
+        organization=org,
+        config=config,
+        role=role,
+        user=user,
+        api_key=api_key,
+        rules_config=load_rules_config(config),
     )
 
 
-def require_roles(allowed_roles: List[str]):
-    """Enforce Role-Based Access Control (RBAC)."""
-    def role_checker(context: TenantContext = Depends(get_tenant_context)):
-        if context.role.lower() not in [r.lower() for r in allowed_roles] and context.role.lower() != "superadmin":
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Operation requires one of roles: {allowed_roles}",
-            )
-        return context
-    return role_checker
+def _context_from_api_key(db: Session, raw_key: str) -> TenantContext:
+    api_key = (
+        db.query(ApiKey)
+        .filter(ApiKey.hashed_key == hash_api_key(raw_key), ApiKey.is_active.is_(True))
+        .first()
+    )
+    if api_key is None or not api_key.organization.is_active:
+        logger.warning("Rejected an invalid or revoked API key")
+        raise unauthorized("Invalid or revoked API key", "invalid_api_key")
 
+    now = utcnow()
+    # Once a minute is precise enough and avoids a write on every scored transaction.
+    if api_key.last_used_at is None or now - api_key.last_used_at > timedelta(minutes=1):
+        api_key.last_used_at = now
+        db.commit()
+    return _build_context(db, api_key.organization, API_SERVICE, api_key=api_key)
+
+
+def _context_from_user(db: Session, user: User, organization_id: int | None) -> TenantContext:
+    org = user.organization
+    if organization_id is not None and organization_id != user.organization_id:
+        if user.role != Role.SUPERADMIN.value:
+            raise ApiError(403, "You cannot access another organization", "forbidden")
+        org = db.get(Organization, organization_id)
+        if org is None:
+            raise ApiError(404, "Organization not found", "not_found")
+
+    if org is None:
+        if user.role == Role.SUPERADMIN.value:
+            raise ApiError(
+                400,
+                "Select an organization with the X-Organization-Id header",
+                "organization_required",
+            )
+        raise ApiError(403, "Your account does not belong to an organization", "no_organization")
+    if not org.is_active and user.role != Role.SUPERADMIN.value:
+        raise ApiError(403, "Your organization is disabled", "organization_disabled")
+    return _build_context(db, org, user.role, user=user)
+
+
+def get_tenant_context(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    raw_api_key: str | None = Depends(api_key_scheme),
+    organization_id: int | None = Header(
+        None, alias="X-Organization-Id", description="Superadmin only: the tenant to act on"
+    ),
+    db: Session = Depends(get_db),
+) -> TenantContext:
+    """Resolve the caller from an API key or a Bearer token. An API key takes precedence."""
+    if raw_api_key:
+        return _context_from_api_key(db, raw_api_key)
+    return _context_from_user(db, get_current_user(credentials, db), organization_id)
+
+
+def _deny(role: str, permission: Permission) -> ApiError:
+    logger.warning("Denied %s to role %s", permission.value, role)
+    return ApiError(403, "You do not have permission to perform this action", "forbidden")
+
+
+def require_permission(permission: Permission) -> Callable[..., TenantContext]:
+    """Dependency for tenant routes: returns the context if its role holds ``permission``."""
+
+    def checker(context: TenantContext = Depends(get_tenant_context)) -> TenantContext:
+        if not has_permission(context.role, permission):
+            raise _deny(context.role, permission)
+        return context
+
+    return checker
+
+
+def require_platform_permission(permission: Permission) -> Callable[..., User]:
+    """Dependency for routes that are not about one tenant. API keys are never accepted."""
+
+    def checker(user: User = Depends(get_current_user)) -> User:
+        if not has_permission(user.role, permission):
+            raise _deny(user.role, permission)
+        return user
+
+    return checker

@@ -1,205 +1,114 @@
-"""
-Demo data seeder for CCRD Real-Time Fraud Intelligence Platform.
-Seeds default merchant organization, users, API keys, diverse transactions, and alerts.
+"""Create a demo organization with sample transactions, scored by the real engine.
+
+    python scripts/seed_demo_data.py
+
+Runs only when DEMO_MODE=true (in the environment or .env), which production refuses. Every run sets
+new random passwords and replaces the demo API key. They are printed once and stored only as hashes.
+Transactions are added once; running the script again only rotates the credentials.
 """
 
+import secrets
 import sys
-import os
-from pathlib import Path
-from datetime import datetime, timedelta
-import json
-import random
 
-# Ensure backend and project root are in sys.path
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-BACKEND_DIR = PROJECT_ROOT / "backend"
-if str(BACKEND_DIR) not in sys.path:
-    sys.path.insert(0, str(BACKEND_DIR))
-if str(PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(PROJECT_ROOT))
+import _bootstrap  # noqa: F401  isort: skip
+from sqlalchemy.orm import Session
 
-from app.database.engine import SessionLocal, create_all_tables
-from app.models import Organization, TenantConfig, ApiKey, User, Transaction, FraudPrediction, Alert
-from app.core.security import hash_password, generate_api_key, hash_api_key
-from backend.app.fraud_engine import FraudDecisionEngine
+from app.api.dependencies import TenantContext
+from app.core.config import get_settings
+from app.core.permissions import API_SERVICE, Role
+from app.core.security import generate_api_key, hash_password
+from app.database.engine import SessionLocal, engine
+from app.database.migrate import SchemaError, ensure_schema_ready
+from app.fraud_engine import FraudDecisionEngine
+from app.models import ApiKey, Organization, User
+from app.services.scoring import score_and_record
+from app.services.tenants import provision_organization
 from ml.preprocessing.schema import B2BTransaction
 
+DEMO_SLUG = "ccrd-demo"
+DEMO_KEY_NAME = "Demo ingestion key"
+DEMO_ROLES = (Role.TENANT_ADMIN, Role.ANALYST, Role.VIEWER)
 
-def seed_database():
-    print("🌱 Initializing and seeding CCRD database...")
-    create_all_tables()
-    db = SessionLocal()
+# amount, currency, category, hour, country, account age, tx last hour, average, failures, trust
+SAMPLES = [
+    (34.50, "USD", "grocery", 11, "US", 840, 0, 35.0, 0, 0.96),
+    (12.80, "GBP", "retail", 13, "GB", 620, 1, 15.0, 0, 0.92),
+    (5000, "JPY", "grocery", 17, "JP", 900, 0, 4500, 0, 0.91),
+    (2500, "INR", "retail", 19, "IN", 410, 0, 2200, 0, 0.88),
+    (620.0, "EUR", "travel", 21, "FR", 1200, 0, 140.0, 0, 0.90),
+    (2200.0, "USD", "electronics", 15, "US", 800, 1, 150.0, 0, 0.90),
+    (49.99, "CAD", "digital_goods", 1, "CA", 520, 0, 50.0, 0, 0.95),
+    (115.0, "AUD", "grocery", 18, "AU", 380, 1, 90.0, 0, 0.91),
+    (6500.0, "USD", "travel", 14, "US", 1500, 0, 400.0, 0, 0.90),
+    (480.0, "USD", "travel", 15, "US", 45, 2, 90.0, 1, 0.52),
+    (550.0, "USD", "gaming", 23, "US", 15, 2, 70.0, 1, 0.30),
+    (12.0, "USD", "digital_goods", 3, "US", 30, 9, 60.0, 4, 0.12),
+    (3500.0, "USD", "electronics", 3, "US", 800, 2, 60.0, 2, 0.10),
+    (1500.0, "USD", "crypto", 22, "US", 2, 1, 900.0, 1, 0.28),
+    (2900.0, "EUR", "transfer", 4, "DE", 600, 4, 80.0, 3, 0.14),
+]
 
-    try:
-        # 1. Organization
-        org = db.query(Organization).filter(Organization.slug == "default").first()
-        if not org:
-            org = Organization(
-                name="Global Merchant Corp",
-                slug="default",
-                plan="enterprise",
-                is_active=True,
-            )
-            db.add(org)
-            db.flush()
 
-            cfg = TenantConfig(
-                organization_id=org.id,
-                low_threshold=0.30,
-                high_threshold=0.70,
-                rules_config="{}",
-            )
-            db.add(cfg)
-            db.commit()
-            db.refresh(org)
-            print(f"✅ Created default Organization: {org.name} (id: {org.id})")
+def seed(db: Session, scorer: FraudDecisionEngine) -> dict[str, str]:
+    """Create or refresh the demo tenant and return its new credentials."""
+    org = db.query(Organization).filter(Organization.slug == DEMO_SLUG).first()
+    if org is None:
+        org = provision_organization(db, "CCRD Demo Merchant", DEMO_SLUG)
 
-        # 2. Demo User
-        user = db.query(User).filter(User.username == "fraud_analyst").first()
-        if not user:
-            user = User(
-                username="fraud_analyst",
-                hashed_password=hash_password("AnalystPass123!"),
-                email="analyst@ccrd-demo.internal",
-                role="analyst",
-                organization_id=org.id,
-                is_active=True,
-            )
+    credentials = {}
+    for role in DEMO_ROLES:
+        username = f"demo_{role.value}"
+        user = db.query(User).filter(User.username == username).first()
+        if user is None:
+            user = User(username=username, role=role.value, organization_id=org.id, token_version=0)
             db.add(user)
-            db.commit()
-            db.refresh(user)
-            print(f"✅ Created demo User: {user.username} / AnalystPass123!")
+        elif user.organization_id != org.id:
+            raise RuntimeError(f"User {username!r} already exists in another organization")
+        password = secrets.token_urlsafe(12) + "A1"  # meets the password policy
+        user.hashed_password = hash_password(password)
+        user.token_version += 1  # sign out sessions opened with the old password
+        credentials[username] = password
 
-        # 3. Demo API Key
-        raw_demo_key = "ccrd_live_demo_9a8f7e6d5c4b3a2019"
-        demo_hash = hash_api_key(raw_demo_key)
-        existing_key = db.query(ApiKey).filter(ApiKey.hashed_key == demo_hash).first()
-        if not existing_key:
-            api_key = ApiKey(
-                organization_id=org.id,
-                key_name="Stripe Ingestion Production Key",
-                key_prefix=raw_demo_key[:14],
-                hashed_key=demo_hash,
-                is_active=True,
-            )
-            db.add(api_key)
-            db.commit()
-            print(f"✅ Created demo API Key: {raw_demo_key}")
+    db.query(ApiKey).filter(
+        ApiKey.organization_id == org.id, ApiKey.key_name == DEMO_KEY_NAME
+    ).delete()
+    raw_key, prefix, hashed = generate_api_key("test")
+    db.add(
+        ApiKey(
+            organization_id=org.id, key_name=DEMO_KEY_NAME, key_prefix=prefix, hashed_key=hashed
+        )
+    )
+    db.commit()
+    credentials["API key"] = raw_key
 
-        # 4. Initialize Fraud Engine for realistic scoring
-        fraud_engine = FraudDecisionEngine()
+    context = TenantContext(organization=org, config=org.config, role=API_SERVICE)
+    for number, values in enumerate(SAMPLES, start=1):
+        fields = dict(zip(B2BTransaction.model_fields, (f"tx_demo_{number:04d}", *values)))
+        score_and_record(db, scorer, context, B2BTransaction(**fields))
+    return credentials
 
-        # Check existing transactions
-        tx_count = db.query(Transaction).count()
-        if tx_count < 10:
-            print("🚀 Generating initial realistic transaction stream...")
-            seed_samples = [
-                # Normal Legitimate Transactions
-                {"amount": 34.50, "merchant_category": "grocery", "hour": 11, "age": 240, "vel": 0, "avg": 35.0, "failed": 0, "trust": 0.96},
-                {"amount": 12.80, "merchant_category": "retail", "hour": 13, "age": 120, "vel": 1, "avg": 15.0, "failed": 0, "trust": 0.92},
-                {"amount": 89.90, "merchant_category": "retail", "hour": 16, "age": 90, "vel": 0, "avg": 80.0, "failed": 0, "trust": 0.88},
-                {"amount": 4.50, "merchant_category": "retail", "hour": 8, "age": 400, "vel": 0, "avg": 5.0, "failed": 0, "trust": 0.99},
-                {"amount": 62.00, "merchant_category": "travel", "hour": 17, "age": 310, "vel": 1, "avg": 60.0, "failed": 0, "trust": 0.94},
-                {"amount": 115.00, "merchant_category": "grocery", "hour": 19, "age": 180, "vel": 1, "avg": 90.0, "failed": 0, "trust": 0.91},
-                {"amount": 28.00, "merchant_category": "digital_goods", "hour": 21, "age": 75, "vel": 0, "avg": 30.0, "failed": 0, "trust": 0.85},
-                {"amount": 49.99, "merchant_category": "digital_goods", "hour": 1, "age": 520, "vel": 0, "avg": 50.0, "failed": 0, "trust": 0.98},
 
-                # Borderline / Elevated Review Transactions
-                {"amount": 480.00, "merchant_category": "travel", "hour": 15, "age": 45, "vel": 2, "avg": 90.0, "failed": 1, "trust": 0.52},
-                {"amount": 650.00, "merchant_category": "electronics", "hour": 14, "age": 35, "vel": 1, "avg": 120.0, "failed": 1, "trust": 0.48},
-                {"amount": 320.00, "merchant_category": "retail", "hour": 18, "age": 20, "vel": 2, "avg": 80.0, "failed": 0, "trust": 0.45},
-                {"amount": 550.00, "merchant_category": "gaming", "hour": 23, "age": 15, "vel": 2, "avg": 70.0, "failed": 1, "trust": 0.42},
+def main() -> int:
+    settings = get_settings()
+    if not settings.demo_mode or settings.environment == "production":
+        print("Refusing to seed: set DEMO_MODE=true outside production first.", file=sys.stderr)
+        return 1
+    try:
+        ensure_schema_ready(engine)
+    except SchemaError as exc:
+        print(exc, file=sys.stderr)
+        return 1
 
-                # Fraud / Declined Attacks
-                {"amount": 4200.00, "merchant_category": "electronics", "hour": 2, "age": 300, "vel": 2, "avg": 50.0, "failed": 2, "trust": 0.08},
-                {"amount": 15.00, "merchant_category": "digital_goods", "hour": 3, "age": 8, "vel": 9, "avg": 20.0, "failed": 5, "trust": 0.11},
-                {"amount": 890.00, "merchant_category": "crypto", "hour": 22, "age": 3, "vel": 1, "avg": 100.0, "failed": 1, "trust": 0.22},
-                {"amount": 2900.00, "merchant_category": "transfer", "hour": 4, "age": 6, "vel": 4, "avg": 40.0, "failed": 3, "trust": 0.14},
-                {"amount": 3500.00, "merchant_category": "transfer", "hour": 1, "age": 14, "vel": 3, "avg": 65.0, "failed": 2, "trust": 0.09},
-            ]
-
-            now = datetime.utcnow()
-            for idx, sample in enumerate(seed_samples):
-                ref = f"tx_live_seed_{idx+1001}"
-                tx_in = B2BTransaction(
-                    transaction_reference=ref,
-                    amount=sample["amount"],
-                    currency="USD",
-                    merchant_category=sample["merchant_category"],
-                    transaction_hour=sample["hour"],
-                    country="US" if sample["trust"] > 0.3 else "MX",
-                    customer_age_days=sample["age"],
-                    transactions_last_hour=sample["vel"],
-                    average_transaction_amount=sample["avg"],
-                    failed_transactions_last_day=sample["failed"],
-                    device_trust_score=sample["trust"],
-                )
-                decision = fraud_engine.evaluate_transaction(tx_in)
-                risk_level_str = decision.risk_level.value if hasattr(decision.risk_level, "value") else str(decision.risk_level)
-                action_str = decision.recommended_action.value if hasattr(decision.recommended_action, "value") else str(decision.recommended_action)
-
-                tx_time = now - timedelta(minutes=(len(seed_samples) - idx) * 12)
-                tx_record = Transaction(
-                    transaction_reference=ref,
-                    organization_id=org.id,
-                    amount=sample["amount"],
-                    currency="USD",
-                    merchant_category=sample["merchant_category"],
-                    transaction_hour=sample["hour"],
-                    country="US" if sample["trust"] > 0.3 else "MX",
-                    customer_age_days=sample["age"],
-                    transactions_last_hour=sample["vel"],
-                    average_transaction_amount=sample["avg"],
-                    failed_transactions_last_day=sample["failed"],
-                    device_trust_score=sample["trust"],
-                    risk_score=decision.risk_score,
-                    risk_level=risk_level_str,
-                    recommended_action=action_str,
-                    reason_codes=json.dumps(decision.reason_codes),
-                    triggered_rules=json.dumps(decision.triggered_rules),
-                    model_version=decision.model_version,
-                    created_at=tx_time,
-                )
-                db.add(tx_record)
-                db.flush()
-
-                pred = FraudPrediction(
-                    transaction_id=tx_record.id,
-                    transaction_reference=ref,
-                    organization_id=org.id,
-                    risk_score=decision.risk_score,
-                    risk_level=risk_level_str,
-                    recommended_action=action_str,
-                    reason_codes=json.dumps(decision.reason_codes),
-                    triggered_rules=json.dumps(decision.triggered_rules),
-                    model_version=decision.model_version,
-                    created_at=tx_time,
-                )
-                db.add(pred)
-
-                if action_str in ["REVIEW", "DECLINE"]:
-                    alert = Alert(
-                        transaction_id=tx_record.id,
-                        transaction_reference=ref,
-                        organization_id=org.id,
-                        fraud_score=decision.risk_score,
-                        threshold=0.30,
-                        severity="HIGH" if action_str == "DECLINE" else "MEDIUM",
-                        alert_status="pending",
-                        created_at=tx_time,
-                    )
-                    db.add(alert)
-
-            db.commit()
-            print(f"✅ Successfully seeded {len(seed_samples)} realistic transactions and alerts.")
-
-    except Exception as e:
-        db.rollback()
-        print(f"❌ Error during database seeding: {e}")
-        raise
-    finally:
-        db.close()
+    scorer = FraudDecisionEngine()
+    if not scorer.is_operational():
+        print("Warning: no trained model, so the samples are scored by rules only.", file=sys.stderr)
+    with SessionLocal() as db:
+        credentials = seed(db, scorer)
+    print("Demo organization ready. These credentials are shown only once:")
+    for name, value in credentials.items():
+        print(f"  {name:<20} {value}")
+    return 0
 
 
 if __name__ == "__main__":
-    seed_database()
+    sys.exit(main())
