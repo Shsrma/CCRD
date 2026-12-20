@@ -4,9 +4,12 @@
 
 ## Blocking / Owner Actions Before Final Sign-Off
 
-1. **Confirm revocation of exposed API keys.** Commit `232e072` (in public Git history) contains `GROQ_API_KEY`, `GOOGLE_API_KEY`, and an old `SECRET_KEY`. Local `.env` is already rotated (`SECRET_KEY` differs from history; Groq/Google keys absent locally), **but revocation of Groq and Google keys must be confirmed by the owner**. See `docs/SECRET_ROTATION.md`.
-2. **Fix `isort` import order in `backend/tests/test_postgres.py`.** Independent verification found `from conftest import fraud_tx` is placed in the third-party group instead of first-party. This contradicts the prior `TEST_RESULTS.md` and will fail the `isort --check-only` CI job on GitHub Actions.
-3. **Decide whether to rewrite Git history.** Removing `.env`, `backend/fraud.db`, and `venv/` from history requires `git-filter-repo` and a force-push (not performed). History cleanup never replaces key revocation.
+1. **Historical exposed API keys (still present in Git history commit `232e072`):**
+   - **Groq API key (`GROQ_API_KEY`, alert #1):** Revocation **confirmed by the owner** in Groq Console. GitHub secret scanning alert remains open until resolved as `revoked`.
+   - **Google API key (`GOOGLE_API_KEY`, alert #2):** **Do NOT revoke yet** — may still be used by **Supportsphere** under project `supportsphere-ai-35f58`. Verify dependency before rotating or revoking.
+   - Local `.env` (gitignored) contains neither key and uses a rotated 64-character `SECRET_KEY` that does not match history. Historical secrets have **not** been removed from Git history.
+2. **Integrate `fix/ccrd-complete-remediation` (`80bd6f4`, `v-14`) into `main` and rescan:** Contains the `isort` fix in `backend/tests/test_postgres.py` (fixed locally; passed in Phase A), updated `codeql.yml` (`@v4`), logging regression test (`test_auth.py`), and deletion of `archive/unused_config/package*.json` (clears 65 Dependabot alerts after rescan on `main`).
+3. **Decide whether to rewrite Git history.** Removing `.env` (`232e072`), `backend/fraud.db` (`d663147`), and `venv/` (`76d3f79`) from history requires `git-filter-repo` and a force-push (not performed). History cleanup never replaces key revocation.
 4. **Replace placeholder `SECURITY.md` on `origin/main`.** Commit `497ba52` added GitHub's boilerplate security policy referencing fake versions (`5.1.x`, `5.0.x`, `4.0.x`).
 5. **Decide on `audit_reports/` in the public repo.** Those files document the old vulnerabilities (no secret values found in text or `antigravity_audit.zip`).
 
@@ -37,6 +40,6 @@
 
 ## Verification Gaps in This Environment
 
-- `test_postgres.py` (2 tests) skipped due to absence of `TEST_POSTGRES_URL`.
-- `pip-audit`, `npm audit`, and Docker Compose build not re-run in this sandbox session.
-- GitHub PR list, branch protection, default branch setting, and live GitHub Actions status could not be checked (`github-mcp-server` timed out; sandbox has no network access to `github.com`).
+- `test_postgres.py` (2 tests) **skipped** locally due to absence of `TEST_POSTGRES_URL`. When configured in CI, the fixture connects to the configured server and creates/drops a uniquely named temporary database (`ccrd_test_<random hex>`).
+- Live GitHub CodeQL scan is stale (April 12, 2026) and Default-vs-Advanced CodeQL setup should be checked on GitHub.
+- `snyk_code_scan` (not authenticated) and `actionlint` (not installed) were not run.

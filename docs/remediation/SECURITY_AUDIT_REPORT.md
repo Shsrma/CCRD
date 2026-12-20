@@ -22,9 +22,10 @@
   - `GROQ_API_KEY`: not present.
   - `SECRET_KEY`: present, 64 characters, **does not match** historical `232e072:.env` value (`matches_history_value=False`).
 - **Rotation status:**
-  - Local `SECRET_KEY` is rotated.
-  - **Remote revocation of historical `GROQ_API_KEY` and `GOOGLE_API_KEY` cannot be verified from this environment.** Owner must confirm both keys are deleted/revoked in Groq Console and Google Cloud/AI Studio per `docs/SECRET_ROTATION.md`.
-  - Git history has **not** been rewritten (per instructions: no history rewrite, no force push).
+  - Local `SECRET_KEY` is rotated (64 characters, does not match history).
+  - **Groq API key (alert #1):** Revocation **confirmed by the owner** in Groq Console. GitHub secret scanning alert remains open until resolved as `revoked`.
+  - **Google API key (alert #2):** **Do NOT revoke yet** — may still be used by **Supportsphere** under project `supportsphere-ai-35f58`. Verify dependency before rotating or revoking.
+  - Historical secrets have **not** been removed from Git history (no history rewrite, no force push).
 
 ## 2. Authentication & Authorization
 
@@ -62,7 +63,8 @@ Inspected `backend/app/models/__init__.py`, `backend/app/api/routes/*.py`, `back
 
 ## 5. Security Notes & Non-Blocking Limitations
 
-- **Unverified owner action:** Confirm revocation of `GROQ_API_KEY` and `GOOGLE_API_KEY` from commit `232e072`.
+- **Groq alert #1:** Owner-confirmed revoked in Groq Console; still open on GitHub pending `revoked` resolution.
+- **Google alert #2:** Still open; may belong to **Supportsphere** (`supportsphere-ai-35f58`). Do not revoke without verifying dependency.
 - **In-process rate limiting:** Resets on restart and is per worker; behind a reverse proxy, forwarded client IP handling would be needed.
 - **Browser token storage:** `sessionStorage` is readable by injected JS if XSS ever occurred (mitigated by strict CSP).
 - **Generic `SECURITY.md` on `origin/main`:** Commit `497ba52` contains GitHub boilerplate with fake version numbers (`5.1.x`, `5.0.x`, `4.0.x`).

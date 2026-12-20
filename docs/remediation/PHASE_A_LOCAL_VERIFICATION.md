@@ -66,8 +66,8 @@ No other source code, workflow, manifest, or documentation files were modified.
 | `black` (full) | `.venv\Scripts\python.exe -m black --check backend/app backend/tests backend/migrations ml scripts` | **PASS** | Exit 0 (`71 files would be left unchanged`) |
 | `flake8` (full) | `.venv\Scripts\python.exe -m flake8 backend ml scripts` | **PASS** | Exit 0 |
 | `mypy` (full) | `.venv\Scripts\python.exe -m mypy backend/app ml scripts` | **PASS** | Exit 0 (`Success: no issues found in 57 source files`) |
-| Backend + ML `pytest` | `$env:DEBUG='false'; Push-Location backend; .venv\Scripts\python.exe -m pytest; Pop-Location` | **PASS** | `326 passed, 2 skipped, 1 warning` in 245.60s (`StarletteDeprecationWarning` on `httpx`/`httpx2`) |
-| PostgreSQL tests (`test_postgres.py`) | Included in pytest run above | **SKIPPED** | 2 skipped (`TEST_POSTGRES_URL` is not configured) |
+| Backend + ML `pytest` (SQLite, ML, scripts) | `$env:DEBUG='false'; Push-Location backend; .venv\Scripts\python.exe -m pytest; Pop-Location` | **PASS** | `326 passed` (2 PostgreSQL tests **skipped** separately below), `1 warning` in 245.60s (`StarletteDeprecationWarning` on `httpx`/`httpx2`) |
+| PostgreSQL tests (`test_postgres.py`) | Included in pytest run above | **SKIPPED** | `2 skipped` (`TEST_POSTGRES_URL` is not configured). When set, the fixture connects to the configured server, creates a uniquely named temporary database (`ccrd_test_<random hex>`), runs migrations/scoring against it, and drops it afterward without modifying the database named in the URL |
 | Frontend `typecheck` | `npm run typecheck` (`tsc --noEmit`) | **PASS** | Exit 0 |
 | Frontend `lint` | `npm run lint` (`eslint . --max-warnings 0`) | **PASS** | Exit 0 |
 | Frontend `test` | `npm test` (`vitest run`) | **PASS** | Exit 0 (`2 test files passed, 22 passed`) |
@@ -81,13 +81,14 @@ No other source code, workflow, manifest, or documentation files were modified.
 
 ## 6. Remaining Risks
 
-- **Google API key (secret scanning alert #2 — CRITICAL):** Still open; may belong to **Supportsphere** (`supportsphere-ai-35f58`). Do **not** revoke until Supportsphere dependency is verified.
-- **Groq API key (secret scanning alert #1):** Revocation confirmed by owner, but alert remains open on GitHub until resolved as `revoked` (do not dismiss as `false_positive` / `used_in_tests`).
+- **Google API key (secret scanning alert #2 — CRITICAL):** Still open; may still be used by **Supportsphere** under project `supportsphere-ai-35f58`. Do **not** revoke until dependency is confirmed. Historical secret remains in Git history (`232e072`).
+- **Groq API key (secret scanning alert #1):** Revocation confirmed by owner in Groq Console, but the GitHub alert remains open until resolved as `revoked` (do not dismiss as `false_positive` / `used_in_tests`). Historical secret remains in Git history (`232e072`).
 - **Stale CodeQL scan (3 open alerts):** Latest successful GitHub CodeQL scan is from April 12, 2026. Also confirm on GitHub whether **Default Setup** is enabled simultaneously with `.github/workflows/codeql.yml` (**Advanced Setup**), which causes a configuration error.
-- **65 open Dependabot alerts:** Still open on GitHub until the deletion of `archive/unused_config/package.json` and `archive/unused_config/package-lock.json` is pushed to `main` and rescanned.
-- **Stale wording in earlier reports:** `docs/remediation/TEST_RESULTS.md`, `REMAINING_ISSUES.md`, and `SECURITY_AUDIT_REPORT.md` still reflect the pre-fix `isort` failure and pre-confirmation Groq/Supportsphere notes.
-- **Git history:** Historical commits still contain `.env` (`232e072`), `venv/` (`76d3f79`), and `backend/fraud.db` (`d663147`). Not rewritten.
-- **PostgreSQL tests:** 2 tests in `test_postgres.py` were skipped locally and should be confirmed in CI (where PostgreSQL 16 is configured).
+- **65 open Dependabot alerts:** Still open on GitHub until the deletion of `archive/unused_config/package.json` and `archive/unused_config/package-lock.json` is integrated into `main` and rescanned.
+- **Git history:** Historical commits still contain `.env` (`232e072`), `venv/` (`76d3f79`), and `backend/fraud.db` (`d663147`). They have **not** been removed from Git history.
+- **PostgreSQL tests:** 2 tests in `test_postgres.py` were **skipped** locally (not passed) because `TEST_POSTGRES_URL` is unset. When run in CI with PostgreSQL 16, the fixture connects to the configured server, creates and drops a uniquely named test database (`ccrd_test_<random hex>`), and leaves the database in the URL untouched.
+
+*Post-Phase-A note (recorded in Phase B):* After Phase A completed, the owner committed and pushed the Phase A changes as `80bd6f4` (`v-14`) on `fix/ccrd-complete-remediation` and fast-forwarded local `main` to `cf32ec4` (`origin/main`). See `PHASE_B_PREPARATION_REPORT.md` for the current Git state.
 
 ## 7. Recommended Next Steps (Pending Explicit Approval)
 
