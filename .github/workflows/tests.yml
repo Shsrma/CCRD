@@ -39,7 +39,7 @@ jobs:
         working-directory: backend
         env:
           TEST_POSTGRES_URL: postgresql://postgres:ci-only@localhost:5432/ccrd_test
-        run: python -m pytest --cov=app --cov=ml --cov-report=term --cov-fail-under=85
+        run: python -m pytest --cov=app --cov=../ml --cov-report=term --cov-fail-under=85
       - run: pip-audit -r backend/requirements.txt
 
   frontend:

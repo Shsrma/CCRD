@@ -1,178 +1,145 @@
-# Credit Card Fraud Detection System
+# CCRD: credit card fraud scoring demo
 
-A comprehensive machine learning-powered system for detecting fraudulent credit card transactions in real-time.
+CCRD scores card transactions for fraud with a machine-learning model combined with transparent
+rules, and answers **approve**, **review** or **decline** with reasons. It has a multi-tenant REST API
+and a web dashboard. It is a learning and portfolio project.
 
-## 🚀 Features
+> **All data is synthetic.** The metrics below describe a model on generated data. They say nothing
+> about real card fraud. This project is not production software.
 
-- **Advanced ML Models**: Logistic Regression, Random Forest, XGBoost, SVM, and Naive Bayes
-- **Class Imbalance Handling**: SMOTE, ADASYN, and class weight balancing
-- **Comprehensive Evaluation**: ROC-AUC, Precision-Recall, F1-score, and more
-- **Production Ready**: FastAPI backend with authentication, logging, and monitoring
-- **Reproducible Training**: Configurable experiments with full reproducibility
-- **Real-time API**: RESTful API for fraud prediction with authentication
-- **Web Dashboard**: Frontend for monitoring fraud alerts and system settings
+## What it does
 
-## 🏗️ Architecture
+- Scores a transaction from 10 understandable features in 7 currencies.
+- Combines a calibrated XGBoost model with 6 configurable rules. Without a trained model it falls back
+  to the rules and says so in every response.
+- Keeps each organization's transactions, alerts, users, keys and settings separate.
+- Supports login with optional two-factor codes, four roles, and revocable API keys.
+- Shows totals, a transaction simulator, history and an alert queue in the dashboard.
+
+## Architecture
 
 ```
-CCRD/
-├── backend/
-│   ├── app/
-│   │   ├── api/           # API routes and controllers
-│   │   ├── core/          # Configuration and logging
-│   │   ├── database/      # Database models and connections
-│   │   ├── ml/            # ML modules
-│   │   │   ├── preprocessing.py   # Data preprocessing
-│   │   │   ├── models.py          # ML models
-│   │   │   ├── evaluation.py      # Model evaluation
-│   │   │   ├── imbalancer.py      # Imbalance handling
-│   │   │   └── trainer.py         # Model training
-│   │   └── main.py        # Main application
-│   ├── ml/
-│   │   └── train_model.py # Training script
-│   └── requirements.txt
-├── frontend/
-│   ├── index.html         # Main dashboard
-│   ├── alerts.html       # Fraud alerts view
-│   ├── login.html        # Authentication
-│   └── style.css         # Styling
-└── data/                 # Dataset (not included in repo)
-    └── creditcard.csv
+ Browser (React) ── Bearer token ──┐
+                                   ├─► FastAPI ─► scoring service ─► rules engine ─┐
+ Merchant backend ── X-API-Key ────┘      │                       └► ML model ─────┴► decision
+                                          └─► SQLite or PostgreSQL (through Alembic migrations)
 ```
 
-## 📋 Prerequisites
+| Folder | Content |
+|---|---|
+| `backend/app` | API, security, rules, scoring, database |
+| `backend/migrations` | Database schema versions |
+| `ml` | Synthetic data, features, training, evaluation |
+| `frontend` | React, TypeScript, Vite and Tailwind dashboard |
+| `scripts` | Setup and demo tools |
+| `archive` | Unused files of earlier versions |
 
-- Python 3.8+
-- Node.js (for frontend, optional)
-- Credit card fraud dataset (download from Kaggle)
+More detail: [architecture](docs/remediation/FINAL_ARCHITECTURE.md) · [API](docs/API.md) ·
+[decision engine](docs/FRAUD_DECISION_ENGINE.md) · [machine learning](docs/ML_PIPELINE.md)
 
-## 🛠️ Installation
+## Run it locally
 
-1. Clone the repository:
-```bash
-git clone https://github.com/yourusername/CCRD.git
-cd CCRD
-```
+You need **Python 3.12** and **Node.js 22.12 or newer**.
 
-2. Install backend dependencies:
-```bash
-cd backend
-pip install -r requirements.txt
-```
-
-3. Download the credit card fraud dataset:
-```bash
-# Download creditcard.csv from Kaggle and place in data/ directory
-# https://www.kaggle.com/datasets/mlg-ulb/creditcardfraud
-mkdir -p data
-# Place creditcard.csv in the data directory
-```
-
-4. Set up environment variables:
-```bash
-cp .env.example .env
-# Edit .env with your own values
-```
-
-## 🚀 Usage
-
-### 1. Train the Model
+The short way is `./RUN_PROJECT.sh` (Linux, macOS, Git Bash) or `RUN_PROJECT.bat` (Windows). It does
+the steps below, then serves everything at <http://localhost:8000>.
 
 ```bash
-cd backend
-python -m ml.train_model --model random_forest --imbalance-method class_weights
+# 1. Python environment
+python -m venv .venv
+source .venv/bin/activate            # Windows: .venv\Scripts\activate
+pip install -r backend/requirements-dev.txt
+
+# 2. Configuration: writes .env with random secrets
+python scripts/init_env.py
+
+# 3. Model: a few minutes, because model files are not stored in Git
+python -m ml.training.train_product_model --reuse-params
+
+# 4. Frontend
+cd frontend && npm ci && npm run build && cd ..
+
+# 5. Start
+uvicorn app.main:app --app-dir backend
 ```
 
-Available models: `logistic_regression`, `random_forest`, `xgboost`, `naive_bayes`, `svm`
-Available imbalance methods: `class_weights`, `smote`, `adasyn`, `borderline_smote`, `svm_smote`
-
-### 2. Start the API Server
+A new SQLite database is created on the first start. If you have a `fraud.db` from an older version,
+the API refuses to start until you migrate it, which makes a backup first:
 
 ```bash
-cd backend
-python -m app.main
+cd backend && python -m app.database.migrate
 ```
 
-The API will be available at `http://localhost:8000`
+For frontend development, run `npm run dev` in `frontend/` next to the API and open
+<http://localhost:3000>.
 
-### 3. Access the Web Interface
-
-Open `frontend/index.html` in your browser or access the API documentation at `http://localhost:8000/docs`
-
-## 📊 Model Comparison
-
-| Model | Accuracy | Precision | Recall | F1-Score | ROC-AUC |
-|-------|----------|-----------|--------|----------|---------|
-| Random Forest | 0.9992 | 0.9310 | 0.7241 | 0.8148 | 0.9912 |
-| XGBoost | 0.9991 | 0.9286 | 0.7143 | 0.8070 | 0.9908 |
-| Logistic Reg. | 0.9990 | 0.9130 | 0.7000 | 0.7925 | 0.9895 |
-
-## 🔐 API Endpoints
-
-- `POST /api/v1/auth/login` - User authentication
-- `POST /api/v1/auth/signup` - User registration
-- `POST /predict` - Fraud prediction (requires authentication)
-- `GET /alerts` - Get fraud alerts (requires authentication)
-- `GET /health` - Health check
-
-## 📈 Training Configuration
-
-The system supports configurable training parameters:
+### With Docker and PostgreSQL
 
 ```bash
-python -m ml.train_model \
-  --model xgboost \
-  --random-state 42 \
-  --test-size 0.2 \
-  --imbalance-method smote \
-  --save-model
+python scripts/init_env.py
+docker compose up --build            # http://localhost:8000
 ```
 
-## 🧪 Evaluation Metrics
+The first build trains the model, so it takes several minutes.
 
-The system calculates comprehensive metrics:
-- **Accuracy**: Overall correctness
-- **Precision**: True positives among predicted positives
-- **Recall/Sensitivity**: True positives among actual positives
-- **F1-Score**: Harmonic mean of precision and recall
-- **ROC-AUC**: Area under the ROC curve
-- **Precision-Recall AUC**: Area under the PR curve
-- **Matthews Correlation Coefficient**: Quality of binary classifications
-- **Cohen's Kappa**: Agreement beyond chance
+## Demo
 
-## 🏷️ Key Innovations
+1. Open the site and choose **Create an account and a new organization**. You become its admin.
+2. Or load sample data. Set `DEMO_MODE=true` in `.env`, then run:
 
-1. **Advanced Preprocessing**: Robust data validation and feature scaling
-2. **Multiple Imbalance Techniques**: Various approaches to handle class imbalance
-3. **Model Comparison**: Built-in capability to compare multiple models
-4. **Cross-Validation**: K-fold validation for robust evaluation
-5. **Reproducible Experiments**: Full control over randomness for reproducibility
-6. **Production Monitoring**: Structured logging and error handling
-7. **Security**: JWT-based authentication and secure API endpoints
+   ```bash
+   python scripts/seed_demo_data.py
+   ```
 
-## 🎯 Business Impact
+   It prints random passwords for an admin, an analyst and a viewer. They are shown only once.
+3. In the simulator, try *Normal Purchase* and *Account Takeover*, then open **Custom Builder** and
+   score ¥5,000 of groceries. It is approved, because amounts are converted to USD first.
+4. Sign in as the viewer to see that scoring and alert changes are not available.
+5. Create an API key under **API Keys** and run the `curl` example shown there.
 
-- **Reduced False Positives**: Better precision reduces customer friction
-- **Improved Detection**: Higher recall catches more fraudulent transactions
-- **Scalable Architecture**: Designed for high-volume transaction processing
-- **Real-time Response**: Fast inference for live transaction screening
+Interactive API documentation is at `/docs`. To create a platform administrator, run
+`python scripts/create_superadmin.py USERNAME`.
 
-## 🤝 Contributing
+## Model results
 
-1. Fork the repository
-2. Create a feature branch (`git checkout -b feature/amazing-feature`)
-3. Commit your changes (`git commit -m 'Add amazing feature'`)
-4. Push to the branch (`git push origin feature/amazing-feature`)
-5. Open a Pull Request
+Measured on the newest 20% of 40,000 synthetic transactions (206 recorded frauds in 8,012):
 
-## 📄 License
+| Measure | Value |
+|---|---|
+| PR-AUC | **0.654** (95% interval 0.58 to 0.72; random guessing gives 0.026) |
+| ROC-AUC | 0.938 |
+| Precision and recall at a threshold of 0.40 | 84% and 49% |
 
-This project is licensed under the MIT License - see the LICENSE file for details.
+With the default tenant limits (review from 0.30, decline from 0.70), the complete system declines
+37% of the fraud, sends 22% to review and **misses 41%**. It declines 0.2% of good customers. Earlier
+versions reported a ROC-AUC of 0.9995, because the generated fraud was trivially easy to recognise.
+See [machine learning](docs/ML_PIPELINE.md) for the method.
 
-## 📞 Support
+## Tests
 
-For support, please open an issue in the repository or contact the maintainers.
+```bash
+cd backend && python -m pytest       # API, security, database and ML; needs the trained model
+cd frontend && npm test && npm run lint
+```
 
----
+Set `TEST_POSTGRES_URL` to a server on which the tests may create a temporary database to include the
+PostgreSQL tests. [CONTRIBUTING.md](CONTRIBUTING.md) lists the other checks.
 
-Made with ❤️ for the open-source community
+## Limitations
+
+**Security.** Login limits are kept in memory per process. The browser token is in `sessionStorage`.
+There is no password reset, email verification or admin audit log, and HTTPS needs a proxy in front.
+Earlier commits contain leaked keys: see [secret rotation](docs/SECRET_ROTATION.md).
+
+**Machine learning.** The data is generated from hand-written assumptions, and the model mostly
+relearns them. It misses about 80% of fraud made to look ordinary. Exchange rates are fixed,
+approximate values. There is no drift monitoring and no retraining from analyst feedback.
+
+**Operations.** Webhook addresses are validated and stored, but no webhooks are sent yet. Nothing has
+been load-tested or deployed to a cloud provider.
+
+The full list is in [remaining issues](docs/remediation/REMAINING_ISSUES.md).
+
+## License
+
+[MIT](LICENSE)

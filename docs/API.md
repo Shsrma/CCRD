@@ -1,465 +1,104 @@
-# API Documentation
+# API
 
-## Base URL
-
-```text
-http://localhost:8000/api/v1
-```
+The base address is `http://localhost:8000/api/v1`. Every field and response is described in the
+interactive documentation at `/docs`, which is generated from the code.
 
 ## Authentication
 
-All protected endpoints require JWT token in header:
+| Caller | Header |
+|---|---|
+| Person | `Authorization: Bearer <token>` from `POST /auth/login`, valid for 30 minutes |
+| Merchant system | `X-API-Key: <key>`, created by a tenant admin |
 
-```text
-Authorization: Bearer <access_token>
+Only signup, login and health work without credentials. A superadmin must also send
+`X-Organization-Id` to choose a tenant; for everyone else that header has no effect.
+
+## Endpoints
+
+| Method and path | Purpose | Who |
+|---|---|---|
+| `POST /auth/signup` | Create an account with a new organization | Anyone |
+| `POST /auth/login` | Get a token; `otp_code` if two-factor login is on | Anyone |
+| `POST /auth/logout` | Revoke all tokens of the user | Signed-in user |
+| `GET /auth/me` | User, organization and permissions | Signed-in user |
+| `POST /auth/mfa/setup`, `/enable`, `/disable` | Two-factor login | Signed-in user |
+| `POST /transactions/score` | Score and store a transaction | Analyst, admin, API key |
+| `GET /transactions` | History; `skip`, `limit`, `action`, `risk_level` | Everyone in the tenant |
+| `GET /transactions/{reference or id}` | One transaction | Everyone in the tenant |
+| `GET /analytics/summary` | Totals over all transactions | Everyone in the tenant |
+| `GET /alerts`, `/alerts/{id}`, `/alerts/pending/count` | Alerts; filter with `alert_status` | People |
+| `PUT /alerts/{id}` | Set the alert status | Analyst, admin |
+| `GET /model/info` | Model, metrics and rules | People |
+| `GET /organizations/me` | The caller's organization | Everyone in the tenant |
+| `GET`, `PUT /organizations/me/config` | Thresholds, rules, webhook address | Read: people; write: admin |
+| `GET`, `POST /organizations/me/api-keys`, `DELETE .../{id}` | API keys | Admin |
+| `GET`, `POST /organizations/me/users`, `PATCH .../{id}` | Members | Admin |
+| `GET`, `POST /organizations` | All organizations | Superadmin |
+| `GET`, `PATCH /settings/`, `PATCH /settings/single` | Platform settings | Read: people; write: superadmin |
+| `GET /health` (also without `/api/v1`) | `healthy`, `degraded`, or 503 | Anyone |
+
+## Score a transaction
+
+```bash
+curl -X POST http://localhost:8000/api/v1/transactions/score \
+  -H "Content-Type: application/json" -H "X-API-Key: $CCRD_API_KEY" \
+  -d '{
+    "transaction_reference": "order_000123",
+    "amount": 42.5,
+    "currency": "USD",
+    "merchant_category": "grocery",
+    "transaction_hour": 15,
+    "country": "US",
+    "customer_age_days": 180,
+    "transactions_last_hour": 0,
+    "average_transaction_amount": 40,
+    "failed_transactions_last_day": 0,
+    "device_trust_score": 0.96
+  }'
 ```
 
-Tokens expire after 30 minutes.
+| Field | Allowed values |
+|---|---|
+| `transaction_reference` | 6 to 64 characters, unique within the organization |
+| `amount`, `average_transaction_amount` | In `currency`; `amount` is limited to the equivalent of 1,000,000 USD |
+| `currency` | USD (default), EUR, GBP, CAD, AUD, INR, JPY |
+| `merchant_category` | retail, grocery, travel, electronics, digital_goods, gaming, crypto, transfer |
+| `transaction_hour` | 0 to 23, local time |
+| `country` | Two letters (default US) |
+| `customer_age_days` | 0 to 36,500 |
+| `transactions_last_hour` | 0 to 1,000 |
+| `failed_transactions_last_day` | 0 to 500 |
+| `device_trust_score` | 0 (untrusted) to 1 |
 
----
+The response contains `risk_score` (0 to 1), `risk_level`, `recommended_action`, `reason_codes`,
+`triggered_rules`, `model_version`, `scoring_mode` (`hybrid` or `rules_only`) and
+`is_synthetic_evaluation`.
 
-## Authentication Endpoints
+Repeating a request with the same reference and data returns the stored decision, so retries are safe.
 
-### POST /auth/signup
+## Errors
 
-Register a new user account.
-
-**Request:**
 ```json
-{
-  "username": "fraud_officer_1",
-  "email": "officer@bank.com",
-  "password": "SecurePass123"
-}
+{"detail": "Readable message", "code": "machine_readable_code"}
 ```
 
-**Requirements:**
-- Username: 3-100 characters, unique
-- Email: Optional, valid email format
-- Password: 8+ characters, uppercase + digit required
-
-**Response (201):**
-```json
-{
-  "id": 1,
-  "username": "fraud_officer_1",
-  "email": "officer@bank.com",
-  "role": "fraud_officer",
-  "is_active": true,
-  "created_at": "2025-01-01T00:00:00"
-}
-```
-
-**Errors:**
-- 400: Username already exists
-- 422: Invalid input
-
----
-
-### POST /auth/login
-
-Authenticate and get JWT token.
-
-**Request:**
-```json
-{
-  "username": "fraud_officer_1",
-  "password": "SecurePass123"
-}
-```
-
-**Response (200):**
-```json
-{
-  "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
-  "token_type": "bearer",
-  "expires_in": 1800
-}
-```
-
-**Errors:**
-- 401: Invalid credentials
-- 403: Account disabled
-
----
-
-### POST /auth/logout
-
-Logout current user (client-side token deletion).
-
-**Response (200):**
-```json
-{
-  "message": "Successfully logged out. Please delete your token."
-}
-```
-
----
-
-## Transaction Endpoints
-
-### POST /transactions/predict
-
-Predict if a transaction is fraudulent.
-
-**Request:**
-```json
-{
-  "amount": 123.45,
-  "timestamp": 1704067200.0,
-  "features": [0.5, -0.3, 0.1, 0.2, -0.1]
-}
-```
-
-**Parameters:**
-- `amount` (float): Transaction amount, must be > 0
-- `timestamp` (float): Unix timestamp
-- `features` (array): ML feature vector
-
-**Response (200):**
-```json
-{
-  "transaction_id": 42,
-  "fraud_prediction": 1,
-  "probability": 0.94
-}
-```
-
-**Values:**
-- `fraud_prediction`: 0 (legitimate) or 1 (fraudulent)
-- `probability`: Confidence [0.0, 1.0]
-
-**Errors:**
-- 401: Not authenticated
-- 422: Invalid input
-- 503: ML model unavailable
-
----
-
-### GET /transactions/history
-
-Get transaction history for current user.
-
-**Query Parameters:**
-- `skip` (int, default=0): Pagination offset
-- `limit` (int, default=100): Max results (max 1000)
-
-**Response (200):**
-```json
-{
-  "total": 42,
-  "transactions": [
-    {
-      "id": 1,
-      "amount": 100.00,
-      "timestamp": 1704067200.0,
-      "fraud_prediction": 0,
-      "fraud_probability": 0.12,
-      "created_at": "2025-01-01T00:00:00"
-    }
-  ]
-}
-```
-
----
-
-### GET /transactions/{transaction_id}
-
-Get details of a specific transaction.
-
-**Response (200):**
-```json
-{
-  "id": 42,
-  "amount": 123.45,
-  "timestamp": 1704067200.0,
-  "fraud_prediction": 1,
-  "fraud_probability": 0.94,
-  "created_at": "2025-01-01T12:34:56"
-}
-```
-
-**Errors:**
-- 404: Transaction not found
-
----
-
-## Alert Endpoints
-
-### GET /alerts/
-
-Get all fraud alerts.
-
-**Query Parameters:**
-- `alert_status` (string): Filter by status
-  - `pending` (default)
-  - `reviewed`
-  - `resolved`
-  - `false_positive`
-- `skip` (int, default=0): Pagination offset
-- `limit` (int, default=100): Max results
-
-**Response (200):**
-```json
-[
-  {
-    "id": 1,
-    "transaction_id": 42,
-    "fraud_score": 0.94,
-    "threshold": 0.5,
-    "alert_status": "pending",
-    "created_at": "2025-01-01T12:34:56",
-    "updated_at": "2025-01-01T12:34:56"
-  }
-]
-```
-
----
-
-### GET /alerts/pending/count
-
-Get count of pending alerts.
-
-**Response (200):**
-```json
-{
-  "pending_count": 5
-}
-```
-
----
-
-### GET /alerts/{alert_id}
-
-Get details of a specific alert.
-
-**Response (200):**
-```json
-{
-  "id": 1,
-  "transaction_id": 42,
-  "fraud_score": 0.94,
-  "threshold": 0.5,
-  "alert_status": "pending",
-  "created_at": "2025-01-01T12:34:56",
-  "updated_at": "2025-01-01T12:34:56"
-}
-```
-
----
-
-### PATCH /alerts/{alert_id}/status
-
-Update alert status.
-
-**Request:**
-```json
-{
-  "new_status": "resolved"
-}
-```
-
-**Valid Statuses:**
-- `pending`
-- `reviewed`
-- `resolved`
-- `false_positive`
-
-**Response (200):**
-```json
-{
-  "id": 1,
-  "transaction_id": 42,
-  "fraud_score": 0.94,
-  "alert_status": "resolved",
-  "updated_at": "2025-01-01T13:00:00"
-}
-```
-
----
-
-## Settings Endpoints
-
-### GET /settings/
-
-Get current system settings.
-
-**Response (200):**
-```json
-{
-  "fraud_threshold": 0.5,
-  "language": "en",
-  "timezone": "UTC"
-}
-```
-
----
-
-### PATCH /settings/
-
-Update system settings (admin only).
-
-**Request:**
-```json
-{
-  "fraud_threshold": 0.6,
-  "language": "en",
-  "timezone": "America/New_York"
-}
-```
-
-**Response (200):**
-```json
-{
-  "fraud_threshold": 0.6,
-  "language": "en",
-  "timezone": "America/New_York"
-}
-```
-
-**Errors:**
-- 403: Not an administrator
-
----
-
-### PATCH /settings/single
-
-Update a single setting.
-
-**Request:**
-```json
-{
-  "type": "fraud_threshold",
-  "value": 0.7
-}
-```
-
-**Response (200):**
-```json
-{
-  "status": "updated",
-  "setting": "fraud_threshold",
-  "value": 0.7,
-  "all_settings": {...}
-}
-```
-
----
-
-## System Endpoints
-
-### GET /health
-
-Health check endpoint.
-
-**Response (200):**
-```json
-{
-  "status": "healthy",
-  "version": "1.0.0"
-}
-```
-
----
-
-### GET /
-
-API root endpoint with metadata.
-
-**Response (200):**
-```json
-{
-  "name": "Credit Card Fraud Detection API",
-  "version": "1.0.0",
-  "docs": "/docs",
-  "openapi": "/openapi.json"
-}
-```
-
----
-
-## Error Responses
-
-All errors follow standard HTTP status codes:
-
-### 400 Bad Request
-```json
-{
-  "error": "Invalid request parameters"
-}
-```
-
-### 401 Unauthorized
-```json
-{
-  "error": "Invalid token"
-}
-```
-
-### 403 Forbidden
-```json
-{
-  "error": "Insufficient permissions"
-}
-```
-
-### 404 Not Found
-```json
-{
-  "error": "Resource not found"
-}
-```
-
-### 422 Unprocessable Entity
-```json
-{
-  "error": "Invalid input data"
-}
-```
-
-### 500 Internal Server Error
-```json
-{
-  "error": "Internal server error"
-}
-```
-
-### 503 Service Unavailable
-```json
-{
-  "error": "ML model not available"
-}
-```
-
----
-
-## Rate Limiting
-
-- **Current**: No built-in rate limiting
-- **Recommended**: Implement via reverse proxy (Nginx, API Gateway)
-- **Suggested limits**:
-  - 100 requests/minute per user
-  - 1000 requests/minute per API key
-  - 10000 requests/minute per IP
-
----
-
-## Pagination
-
-For endpoints returning lists, use:
-- `skip`: Offset (0-indexed)
-- `limit`: Max results (default 100, max 1000)
-
-```
-GET /alerts/?skip=100&limit=50
-```
-
----
-
-## Interactive Documentation
-
-When running the API:
-
-- **Swagger UI**: http://localhost:8000/docs
-- **ReDoc**: http://localhost:8000/redoc
-- **OpenAPI JSON**: http://localhost:8000/openapi.json
+Validation errors also have an `errors` list with the field names.
+
+| Status | Meaning |
+|---|---|
+| 400 | Invalid filter or request |
+| 401 | Missing, invalid or expired credentials; `mfa_required` asks for a two-factor code |
+| 403 | The role does not allow this |
+| 404 | Not found, or it belongs to another organization |
+| 409 | Conflict, such as a reference reused with different data |
+| 410 | Retired endpoint |
+| 422 | Invalid input |
+| 429 | Too many login or signup attempts |
+
+## Deprecated
+
+| Endpoint | Use instead |
+|---|---|
+| `GET /transactions/history` | `GET /transactions` (the old path still works) |
+| `PATCH /alerts/{id}/status` | `PUT /alerts/{id}` (the old path still works) |
+| `POST /transactions/predict` | `POST /transactions/score` (the old path returns 410, because its model never existed in the repository) |
