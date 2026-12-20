@@ -1,8 +1,9 @@
 # Secret rotation and Git history cleanup
 
 Earlier commits contain a `.env` file with real credentials. Deleting the file from the latest commit
-does not help: anyone who can read the repository can still read it in the history, and it is still
-present in the latest commit of `main` until the remediation branch is merged. Treat every value
+does not help: anyone who can read the repository can still read it in the history. `.env`,
+`backend/fraud.db`, and `venv/` were removed from the tracked tree on both `fix/ccrd-complete-remediation`
+and `main`/`origin/main`, but remain in Git history until history is rewritten. Treat every value
 below as public.
 
 | Exposed item | Where | What it allows |

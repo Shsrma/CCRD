@@ -9,7 +9,6 @@ import secrets
 
 import pytest
 from alembic import command
-from conftest import fraud_tx
 from sqlalchemy import create_engine, make_url, text
 from sqlalchemy.orm import Session
 
@@ -21,6 +20,7 @@ from app.fraud_engine import FraudDecisionEngine
 from app.models import Alert, Organization, Transaction
 from app.services.scoring import score_and_record
 from app.services.tenants import provision_organization
+from conftest import fraud_tx
 from ml.preprocessing.schema import B2BTransaction
 
 SERVER = os.environ.get("TEST_POSTGRES_URL")
