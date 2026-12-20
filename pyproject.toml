@@ -1,0 +1,28 @@
+# Tool configuration only. Dependencies are in backend/requirements*.txt and pytest settings in
+# backend/pytest.ini.
+
+[tool.black]
+line-length = 100
+target-version = ["py312"]
+
+[tool.isort]
+profile = "black"
+line_length = 100
+known_first_party = ["app", "ml", "conftest"]
+
+[tool.mypy]
+python_version = "3.12"
+mypy_path = ["backend", "scripts"]
+explicit_package_bases = true
+warn_unused_configs = true
+warn_unused_ignores = true
+check_untyped_defs = true
+plugins = ["pydantic.mypy"]
+exclude = ["/tests/"]
+
+[[tool.mypy.overrides]]
+module = ["sklearn.*", "joblib.*", "xgboost.*", "scipy.*"]
+ignore_missing_imports = true
+
+[tool.coverage.run]
+branch = true

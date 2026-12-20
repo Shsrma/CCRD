@@ -3,13 +3,13 @@
 import json
 
 import pytest
-from conftest import fraud_tx, legit_tx
 
 from app.core.webhooks import validate_webhook_url
 from app.fraud_engine import FraudDecisionEngine
 from app.main import app
 from app.models import Alert, FraudPrediction, TenantConfig, Transaction
 from app.services import scoring
+from conftest import fraud_tx, legit_tx
 
 SCORE = "/api/v1/transactions/score"
 CONFIG = "/api/v1/organizations/me/config"

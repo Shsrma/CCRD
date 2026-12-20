@@ -1,28 +1,20 @@
 @echo off
-echo ========================================
-echo Credit Card Fraud Detection - Setup Guide
-echo ========================================
+rem Set up and start CCRD locally at http://localhost:8000. Safe to run again.
+setlocal
+cd /d "%~dp0"
+set PY=.venv\Scripts\python.exe
+if not defined PORT set PORT=8000
 
-echo.
-echo 1. Installing Dependencies...
-cd backend
-pip install -r requirements.txt
+if not exist %PY% python -m venv .venv || goto failed
+%PY% -m pip install -q -r backend\requirements.txt || goto failed
+if not exist .env %PY% scripts\init_env.py || goto failed
+if not exist ml\artifacts\product_fraud_model.joblib %PY% -m ml.training.train_product_model --reuse-params || goto failed
+pushd frontend
+call npm ci --no-fund --no-audit && call npm run build || (popd & goto failed)
+popd
+%PY% -m uvicorn app.main:app --app-dir backend --port %PORT%
+exit /b %errorlevel%
 
-echo.
-echo 2. Setting up environment variables...
-if not exist .env copy .env.example .env
-
-echo.
-echo 3. Training the ML Model (Random Forest with class weights)...
-echo    Available models: logistic_regression, random_forest, xgboost, naive_bayes, svm
-echo    Available imbalance methods: class_weights, smote, adasyn, borderline_smote, svm_smote
-python -m ml.train_model --model random_forest --imbalance-method class_weights
-
-echo.
-echo 4. Starting the API Server...
-echo    The API will be available at http://localhost:8000
-echo    API Documentation: http://localhost:8000/docs
-echo.
-echo To start the server manually, run: python -m app.main
-echo.
-pause
+:failed
+echo Setup failed. See the message above.
+exit /b 1

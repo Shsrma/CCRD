@@ -90,7 +90,7 @@ def _check_foreign_keys(engine: Engine) -> None:
 
 
 def migrate(engine: Engine) -> Path | None:
-    """Bring ``engine``'s database to the latest schema. Returns the backup path, if one was made."""
+    """Bring ``engine``'s database to the latest schema and return the backup path, if any."""
     tables = _tables(engine)
     if tables and current_revision(engine) == head_revision(engine):
         return None

@@ -139,9 +139,7 @@ def upgrade() -> None:
     op.create_table(
         "fraud_predictions",
         _pk(),
-        sa.Column(
-            "transaction_id", sa.Integer(), sa.ForeignKey("transactions.id"), nullable=False
-        ),
+        sa.Column("transaction_id", sa.Integer(), sa.ForeignKey("transactions.id"), nullable=False),
         sa.Column("transaction_reference", sa.String(64), nullable=False),
         _org(nullable=True),
         sa.Column("risk_score", sa.Float(), nullable=False),
@@ -159,9 +157,7 @@ def upgrade() -> None:
     op.create_table(
         "alerts",
         _pk(),
-        sa.Column(
-            "transaction_id", sa.Integer(), sa.ForeignKey("transactions.id"), nullable=False
-        ),
+        sa.Column("transaction_id", sa.Integer(), sa.ForeignKey("transactions.id"), nullable=False),
         sa.Column("transaction_reference", sa.String(64)),
         _org(nullable=True),
         sa.Column("fraud_score", sa.Float(), nullable=False),

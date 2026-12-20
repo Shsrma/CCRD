@@ -7,21 +7,19 @@ from typing import Any, Dict, List, Sequence
 
 import numpy as np
 from sklearn.metrics import (
+    average_precision_score,
+    brier_score_loss,
+    confusion_matrix,
+    f1_score,
+    matthews_corrcoef,
     precision_score,
     recall_score,
-    f1_score,
     roc_auc_score,
-    average_precision_score,
-    confusion_matrix,
-    matthews_corrcoef,
-    brier_score_loss,
 )
 
 
 def evaluate_fraud_model(
-    y_true: np.ndarray,
-    y_pred: np.ndarray,
-    y_prob: np.ndarray
+    y_true: np.ndarray, y_pred: np.ndarray, y_prob: np.ndarray
 ) -> Dict[str, Any]:
     """
     Computes comprehensive evaluation metrics for binary fraud classification.

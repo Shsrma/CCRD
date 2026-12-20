@@ -172,7 +172,9 @@ class SyntheticTransactionGenerator:
                 currency=COUNTRY_CURRENCY[country] if pays_local else customer["currency"],
                 amount_usd=average * rng.lognormal(0.6, 0.8),
                 category=str(
-                    self._choose(["travel", "retail", "grocery", "electronics"], [0.5, 0.25, 0.2, 0.05])
+                    self._choose(
+                        ["travel", "retail", "grocery", "electronics"], [0.5, 0.25, 0.2, 0.05]
+                    )
                 ),
                 hour=int(rng.integers(0, 24)),
             )
@@ -254,7 +256,7 @@ class SyntheticTransactionGenerator:
     def generate_dataset(
         self, total_samples: int = 50_000, fraud_ratio: float = 0.025, label_noise: bool = False
     ) -> pd.DataFrame:
-        """Generate a shuffled dataset. ``is_fraud`` is the recorded label, ``true_fraud`` the truth."""
+        """Generate a shuffled dataset. ``is_fraud`` is the recorded label."""
         num_fraud = round(total_samples * fraud_ratio)
         num_legit = total_samples - num_fraud
         rows = [self.generate_legitimate_transaction(i) for i in range(num_legit)]

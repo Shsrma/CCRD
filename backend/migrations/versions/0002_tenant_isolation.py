@@ -84,9 +84,7 @@ def _clean_data(conn: sa.Connection) -> None:
         conn.execute(
             sa.text("UPDATE users SET role = :new WHERE role = :old"), {"new": new, "old": old}
         )
-    conn.execute(
-        sa.text(f"UPDATE users SET role = 'viewer' WHERE role NOT IN ({_quoted(_ROLES)})")
-    )
+    conn.execute(sa.text(f"UPDATE users SET role = 'viewer' WHERE role NOT IN ({_quoted(_ROLES)})"))
     conn.execute(sa.text("UPDATE users SET otp_secret = NULL"))
     conn.execute(
         sa.text(
@@ -139,7 +137,9 @@ def upgrade() -> None:
         batch.create_unique_constraint(
             "uq_transactions_org_reference", ["organization_id", "transaction_reference"]
         )
-    op.create_index("ix_transactions_transaction_reference", "transactions", ["transaction_reference"])
+    op.create_index(
+        "ix_transactions_transaction_reference", "transactions", ["transaction_reference"]
+    )
 
     with op.batch_alter_table("fraud_predictions") as batch:
         batch.alter_column("organization_id", existing_type=sa.Integer(), nullable=False)

@@ -1,100 +1,95 @@
-# CCRD Product Machine Learning Pipeline Specification
+# Machine learning
 
-**Document Version**: 1.0.0  
-**Phase**: Phase 1 — ML Foundation  
-**Model Name**: `CCRD-B2B-Fraud-Scorer`  
-**Current Model Version**: `v1.0.0`  
-**Status**: Calibrated & Serialized (`ml/artifacts/product_fraud_model.joblib`)  
+The model estimates the probability that a transaction is fraud. All numbers come from
+[`ml/reports/evaluation_report.json`](../ml/reports/evaluation_report.json), written by the training
+script.
 
----
+> Data, labels and costs are synthetic. The results measure how well a model recovers hand-written
+> assumptions, not how well it would detect real fraud.
 
-## 1. Executive Summary
+## Data
 
-The CCRD Product Machine Learning Pipeline addresses the core limitation of traditional fraud research models: **uninterpretability**. Instead of relying on anonymized PCA features (`V1`–`V28`), this pipeline processes real-world B2B transaction inputs (`amount`, `merchant_category`, `transaction_hour`, `country`, `customer_age_days`, `transactions_last_hour`, `average_transaction_amount`, `failed_transactions_last_day`, `device_trust_score`).
+`ml/datasets/synthetic_generator.py` creates 40,000 transactions of 4,000 customers over 180 days,
+2.5% of them fraud. The first version gave fraud its own value ranges, so any model looked almost
+perfect. Now:
 
-The pipeline uses strict data leakage prevention (all feature engineering, scaling, and categorical encoding are fitted solely on training partitions), multi-model candidate benchmarking, and probability calibration (`CalibratedClassifierCV`) so predicted risk scores can be safely mapped to decision thresholds.
+- Legitimate customers also travel, buy laptops, mistype PINs, change phones and shop in bursts.
+- Fraud has five scenarios. One of them, *evasive*, looks almost ordinary, and its share grows over
+  time.
+- No single feature separates the classes. A test enforces this.
+- 3% of fraud is recorded as legitimate and 0.05% of legitimate transactions as fraud, like real
+  disputes.
 
----
+## Features
 
-## 2. Pipeline Architecture
+Ten inputs become twelve derived values plus the merchant category. This happens inside the saved
+pipeline, so training and the API cannot
+differ. Amounts and averages are converted to USD with a fixed, approximate rate table. The country is
+used only to notice a currency that does not match it. It is not a feature of its own, because the
+model could otherwise learn to distrust whole countries.
 
-```
-[Raw B2B Transaction Dict / DataFrame]
-                  │
-                  ▼
-┌─────────────────────────────────────────────────────────┐
-│        Step 1: TransactionFeatureEngineer               │
-│  - Derive amount_to_avg_ratio                           │
-│  - Derive log_amount (clip >= 0.01)                     │
-│  - Derive is_night_transaction (hours 0-5, 23)          │
-│  - Derive is_high_risk_category (crypto, gaming, etc.)  │
-│  - Derive velocity_burst_flag (velocity >= 4)           │
-│  - Derive high_failure_flag (failed attempts >= 2)      │
-│  - Derive low_trust_device_flag (trust <= 0.30)         │
-│  - Derive new_account_risk_flag                         │
-└─────────────────────────┬───────────────────────────────┘
-                          │
-                          ▼
-┌─────────────────────────────────────────────────────────┐
-│           Step 2: Scikit-Learn ColumnTransformer        │
-│  - StandardScaler on 15 continuous & derived features   │
-│  - OneHotEncoder on merchant_category and country       │
-│    (handle_unknown='ignore', sparse_output=False)       │
-└─────────────────────────┬───────────────────────────────┘
-                          │
-                          ▼
-┌─────────────────────────────────────────────────────────┐
-│        Step 3: Calibrated Estimator                     │
-│  - Sigmoid/Platt scaling via CalibratedClassifierCV     │
-│  - Encapsulates entire pipeline                         │
-│  - Output: Well-calibrated P(Fraud) in [0.0, 1.0]       │
-└─────────────────────────────────────────────────────────┘
-```
+## Method
 
----
+1. The newest 20% of transactions is set aside as the test set and is not used for any decision.
+2. Logistic regression, random forest and XGBoost are tuned with five-fold cross-validation by PR-AUC.
+3. The simplest model within one standard error of the best is chosen.
+4. Calibration and thresholds are chosen from out-of-fold predictions.
+5. The chosen model is evaluated on the test set.
 
-## 3. Candidate Benchmark Comparison
+## Results
 
-Models were trained on 24,000 synthetic transactions (2.5% fraud ratio) and evaluated on an independent 6,000-sample test partition:
+| Candidate | PR-AUC, cross-validation | PR-AUC, test |
+|---|---|---|
+| Logistic regression | 0.573 | 0.512 |
+| Random forest | 0.689 | 0.652 |
+| **XGBoost (chosen)** | **0.702** | **0.654** |
 
-| Metric | Logistic Regression (Calibrated) | Random Forest (Calibrated) | XGBoost (Calibrated) |
-|:---|:---|:---|:---|
-| **ROC-AUC** | **1.0000** | **1.0000** | **1.0000** |
-| **PR-AUC** | **1.0000** | **1.0000** | **1.0000** |
-| **F1-Score** | **1.0000** | **1.0000** | 0.9967 |
-| **Precision** | **1.0000** | **1.0000** | 0.9934 |
-| **Recall** | **1.0000** | **1.0000** | **1.0000** |
-| **False Positive Rate** | **0.0000** | **0.0000** | 0.0002 |
-| **Brier Score Loss** | **0.0000** | **0.0000** | 0.0002 |
+XGBoost and random forest are practically tied on the test set. The test interval for XGBoost is
+0.58 to 0.72; random guessing gives 0.026. ROC-AUC is 0.938. It looks much better than PR-AUC because
+legitimate transactions are so common.
 
-**Model Selection Decision**: Logistic Regression with calibrated sigmoid scaling was selected as the v1 champion due to zero false positives, lightning-fast inference latency (< 1.5ms per transaction), and minimal computational footprint for real-time streaming authorizations.
+Decisions of the complete system (model and rules) on the test set:
 
----
+| Limits (review / decline) | Fraud declined | Fraud reviewed | Fraud missed | Good customers declined | Good customers reviewed |
+|---|---|---|---|---|---|
+| 0.30 / 0.70, the tenant default | 37% | 22% | 41% | 0.2% | 1.9% |
+| 0.09 / 0.40, cheapest for the assumed costs | 53% | 17% | 30% | 0.4% | 3.8% |
+| Rules only, 0.30 / 0.70 | 9% | 13% | 79% | 0.1% | 2.1% |
 
-## 4. Probability Calibration & Decision Boundaries
+The second row assumes that missed fraud costs $250, a wrongly declined customer $40 and a review $5,
+and that reviewers catch 85% of the fraud they see. These costs are invented, so the default limits
+were not changed. A tenant can set its own.
 
-Uncalibrated classifier outputs cannot be interpreted as actual probabilities. Platt calibration (sigmoid scaling) was fitted on cross-validation splits to map outputs to a monotonic risk score in $[0.0, 1.0]$.
+By fraud type, at 0.09 / 0.40: card testing, account takeover, new-account and transfer fraud are
+nearly always reviewed or declined. **Evasive fraud is missed 80% of the time.**
 
-### Operational Risk Buckets
-- **LOW Risk** ($0.00 \le \text{Score} < 0.30$): Recommend **APPROVE**.
-- **MEDIUM Risk** ($0.30 \le \text{Score} < 0.70$): Recommend **REVIEW** (triggers manual investigation / step-up MFA).
-- **HIGH Risk** ($0.70 \le \text{Score} \le 1.00$): Recommend **DECLINE**.
+The six false positives and currency mistakes from the audit, such as a $2,200 laptop or ¥5,000 of
+groceries, are no longer declined. They are checked after training and were not used for it.
 
----
+## Commands
 
-## 5. Artifacts & Serialization
-
-All artifacts are persisted under `ml/artifacts/`:
-1. `product_fraud_model.joblib`: Serialized Scikit-Learn `CalibratedClassifierCV` pipeline.
-2. `model_metadata.json`: Machine-readable metadata capturing hyperparameters, input features, dataset metrics, and synthetic disclaimers.
-3. `feature_names.json`: Schema listing expected input attributes.
-
----
-
-## 6. How to Reproduce Training
-
-Run the pipeline from the project root:
 ```bash
-python -m ml.training.train_product_model
+python -m ml.training.train_product_model                  # full search, about 15 minutes
+python -m ml.training.train_product_model --reuse-params   # rebuild the reported model, a few minutes
 ```
-Parameters can be configured via Python kwargs or arguments for sample counts, fraud incidence ratios, and random seeds.
+
+Both use a fixed seed. Two full runs on Windows gave identical metrics, and a rebuild in the Linux
+container gave the same PR-AUC, ROC-AUC and thresholds.
+
+## Model files
+
+`ml/artifacts/` is not in Git. The metadata records a checksum, the features, the rate table and the
+scikit-learn version. A file that does not match is refused before it is opened, because opening a
+joblib file runs code. The checksum detects damage and mix-ups; it does not stop an attacker who can
+replace both files.
+
+## Limitations
+
+- The model has never seen real data, and needs labelled real data before any real use.
+- The same author wrote the generator, the rules and the test cases, so they share blind spots.
+- The customers in the test set also appear in the training data, so results for entirely new
+  customers may be worse.
+- Scores above 0.3 were too low on the test set: transactions scored around 0.40 were fraud 70% of
+  the time.
+- Transaction history such as velocity is supplied by the caller and is not verified.
+- There is no drift monitoring, and analyst decisions do not feed back into training.

@@ -68,7 +68,7 @@ export function AlertsQueue({ alerts, openCount, canUpdate, onAlertUpdated }: Al
         </div>
       )}
 
-      <div className="divide-y divide-slate-800/60 max-h-96 overflow-y-auto">
+      <div className="divide-y divide-slate-800/60 max-h-[48rem] overflow-y-auto">
         {alerts.length === 0 ? (
           <div className="p-8 text-center text-slate-400 text-xs">No alerts.</div>
         ) : (

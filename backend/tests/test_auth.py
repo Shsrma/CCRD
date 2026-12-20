@@ -5,12 +5,12 @@ from datetime import timedelta
 
 import jwt
 import pytest
-from conftest import PASSWORD, login
 
 from app.core import security
 from app.core.config import get_settings
 from app.core.security import create_access_token, totp_code
 from app.models import Organization, User
+from conftest import PASSWORD, login
 
 SIGNUP = "/api/v1/auth/signup"
 LOGIN = "/api/v1/auth/login"

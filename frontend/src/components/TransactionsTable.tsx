@@ -77,13 +77,13 @@ export function TransactionsTable({
         <table className="w-full text-left text-xs text-slate-300">
           <thead className="bg-slate-950/60 text-slate-400 uppercase tracking-wider font-semibold border-b border-slate-800">
             <tr>
-              <th className="py-3 px-4">Reference</th>
-              <th className="py-3 px-4">Amount</th>
-              <th className="py-3 px-4">Category</th>
-              <th className="py-3 px-4">Risk Score</th>
-              <th className="py-3 px-4">Recommendation</th>
-              <th className="py-3 px-4">Decision Rules</th>
-              <th className="py-3 px-4 text-right">Inspect</th>
+              <th className="py-3 px-3">Reference</th>
+              <th className="py-3 px-3">Amount</th>
+              <th className="py-3 px-3">Category</th>
+              <th className="py-3 px-3">Risk Score</th>
+              <th className="py-3 px-3">Decision</th>
+              <th className="py-3 px-3">Rules</th>
+              <th className="py-3 px-3 text-right">Inspect</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-800/60">
@@ -103,17 +103,21 @@ export function TransactionsTable({
                   onClick={() => onSelectTransaction(tx)}
                   className="hover:bg-slate-800/40 cursor-pointer transition-colors group"
                 >
-                  <td className="py-3 px-4 font-mono text-slate-300">{name}</td>
-                  <td className="py-3 px-4 whitespace-nowrap">
+                  <td className="py-3 px-3 font-mono text-slate-300">
+                    <span title={name} className="block max-w-36 truncate">
+                      {name}
+                    </span>
+                  </td>
+                  <td className="py-3 px-3 whitespace-nowrap">
                     <span className="font-semibold text-white">
                       {formatMoney(tx.amount, tx.currency)}
                     </span>{' '}
                     <span className="text-slate-400">{tx.currency}</span>
                   </td>
-                  <td className="py-3 px-4 capitalize text-slate-300">
+                  <td className="py-3 px-3 capitalize text-slate-300">
                     {formatCategory(tx.merchant_category)}
                   </td>
-                  <td className="py-3 px-4">
+                  <td className="py-3 px-3">
                     <div className="flex items-center space-x-2">
                       <div className="w-14 bg-slate-800 rounded-full h-1.5 overflow-hidden">
                         <div
@@ -126,13 +130,16 @@ export function TransactionsTable({
                       </span>
                     </div>
                   </td>
-                  <td className="py-3 px-4">
+                  <td className="py-3 px-3">
                     <ActionBadge action={tx.recommended_action} />
                   </td>
-                  <td className="py-3 px-4">
+                  <td className="py-3 px-3">
                     {rules.length > 0 ? (
                       <div className="flex items-center space-x-1">
-                        <span className="px-1.5 py-0.5 rounded bg-rose-500/10 text-rose-400 border border-rose-500/20 text-[10px] font-mono">
+                        <span
+                          title={rules.join(', ')}
+                          className="max-w-28 truncate px-1.5 py-0.5 rounded bg-rose-500/10 text-rose-400 border border-rose-500/20 text-[10px] font-mono"
+                        >
                           {rules[0]}
                         </span>
                         {rules.length > 1 && (
@@ -143,7 +150,7 @@ export function TransactionsTable({
                       <span className="text-slate-400 text-[11px]">—</span>
                     )}
                   </td>
-                  <td className="py-3 px-4 text-right">
+                  <td className="py-3 px-3 text-right">
                     <button
                       type="button"
                       aria-label={`Inspect ${name}`}

@@ -99,9 +99,7 @@ def update_tenant_configuration(
     low = changes.get("low_threshold", config.low_threshold)
     high = changes.get("high_threshold", config.high_threshold)
     if low >= high:
-        raise ApiError(
-            422, "low_threshold must be lower than high_threshold", "invalid_thresholds"
-        )
+        raise ApiError(422, "low_threshold must be lower than high_threshold", "invalid_thresholds")
 
     for name, value in changes.items():
         setattr(config, name, value)
@@ -154,9 +152,7 @@ def update_member(
 ):
     """Change a member's role or active state, and end their current sessions."""
     member = (
-        db.query(User)
-        .filter(User.id == user_id, User.organization_id == context.tenant_id)
-        .first()
+        db.query(User).filter(User.id == user_id, User.organization_id == context.tenant_id).first()
     )
     if member is None or member.role == "superadmin":
         raise ApiError(404, "User not found", "not_found")

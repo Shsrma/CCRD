@@ -31,7 +31,8 @@ def evaluate_rules(df: pd.DataFrame) -> List[RuleOutcome]:
     engine = RulesEngine()
     columns = ["transaction_reference", *INPUT_FEATURES]
     return [
-        engine.evaluate(B2BTransaction(**record)) for record in df[columns].to_dict("records")
+        engine.evaluate(B2BTransaction.model_validate(record))
+        for record in df[columns].to_dict("records")
     ]
 
 

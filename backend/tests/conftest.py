@@ -134,9 +134,7 @@ def _session(db, username: str) -> dict[str, str]:
 
 
 def login(client: TestClient, username: str, password: str = PASSWORD) -> dict[str, str]:
-    response = client.post(
-        "/api/v1/auth/login", json={"username": username, "password": password}
-    )
+    response = client.post("/api/v1/auth/login", json={"username": username, "password": password})
     assert response.status_code == 200, response.text
     return {"Authorization": f"Bearer {response.json()['access_token']}"}
 

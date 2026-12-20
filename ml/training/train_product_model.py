@@ -8,7 +8,7 @@ the evaluation report on the same data, so it gives the same model much faster.
 
 Protocol:
 
-1. The newest 20% of transactions is held out as a temporal test set and plays no part in any choice.
+1. The newest 20% of transactions is a temporal test set that plays no part in any choice.
 2. Candidates are tuned with stratified cross-validation on the rest, by PR-AUC.
 3. The simplest candidate within one standard error of the best is selected.
 4. The calibration method and decision thresholds are chosen from out-of-fold predictions.
@@ -160,7 +160,7 @@ def tune(
 
 
 def select_champion(results: Dict[str, Dict[str, Any]], folds: int = 5) -> str:
-    """Simplest model within one standard error of the best; ``results`` is ordered by simplicity."""
+    """Simplest model within one standard error of the best; results are ordered by complexity."""
     best = max(results.values(), key=lambda r: r["cv_pr_auc_mean"])
     floor = best["cv_pr_auc_mean"] - best["cv_pr_auc_std"] / np.sqrt(folds)
     return next(name for name, r in results.items() if r["cv_pr_auc_mean"] >= floor)

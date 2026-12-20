@@ -14,7 +14,7 @@ from app.core.permissions import Permission
 from app.database.engine import get_db
 from app.fraud_engine import FraudDecisionEngine
 from app.rules_engine import RulesEngine
-from app.schemas import ModelInfoResponse
+from app.schemas import ModelInfoResponse, RuleInfo
 from ml.feature_engineering.transformer import INPUT_FEATURES
 
 router = APIRouter(tags=["System"])
@@ -71,7 +71,10 @@ def get_model_info(
             "medium_risk_upper_bound": context.config.high_threshold,
         },
         input_features=list(INPUT_FEATURES),
-        registered_rules=RulesEngine.from_config(context.rules_config).get_registered_rules(),
+        registered_rules=[
+            RuleInfo(**rule)
+            for rule in RulesEngine.from_config(context.rules_config).get_registered_rules()
+        ],
         evaluation_metrics=metadata.get("evaluation_metrics"),
         evaluation_context=metadata.get("evaluation_context"),
         synthetic_disclaimer=metadata.get("dataset_metadata", {}).get(

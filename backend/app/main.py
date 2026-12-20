@@ -10,8 +10,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from app import PROJECT_ROOT
-from app.api.routes import alerts, analytics, auth, organizations, system, transactions
+from app.api.routes import alerts, analytics, auth, organizations
 from app.api.routes import settings as settings_routes
+from app.api.routes import system, transactions
 from app.core.config import get_settings
 from app.core.errors import install_error_handlers
 from app.core.logger import logger

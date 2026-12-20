@@ -68,7 +68,9 @@ class Settings(BaseSettings):
     def _reject_weak_secret(cls, value: str) -> str:
         hint = "Run `python scripts/init_env.py` to generate one."
         if len(value) < MIN_SECRET_KEY_LENGTH:
-            raise ValueError(f"SECRET_KEY must be at least {MIN_SECRET_KEY_LENGTH} characters. {hint}")
+            raise ValueError(
+                f"SECRET_KEY must be at least {MIN_SECRET_KEY_LENGTH} characters. {hint}"
+            )
         if any(fragment in value.lower() for fragment in _PLACEHOLDER_FRAGMENTS):
             raise ValueError(f"SECRET_KEY looks like a placeholder. {hint}")
         return value
@@ -96,5 +98,5 @@ class Settings(BaseSettings):
 
 @lru_cache()
 def get_settings() -> Settings:
-    """Return the cached application settings."""
-    return Settings()  # type: ignore[call-arg]  # values come from the environment
+    """Return the cached settings, read from the environment."""
+    return Settings()

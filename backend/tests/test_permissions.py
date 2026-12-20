@@ -1,9 +1,9 @@
 """Every protected endpoint, every role, one table."""
 
 import pytest
-from conftest import fraud_tx, legit_tx
 
 from app.main import app
+from conftest import fraud_tx, legit_tx
 
 CONFIG = "/api/v1/organizations/me/config"
 KEYS = "/api/v1/organizations/me/api-keys"

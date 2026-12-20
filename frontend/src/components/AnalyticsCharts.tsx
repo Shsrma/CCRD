@@ -43,7 +43,7 @@ export function AnalyticsCharts({ summary }: AnalyticsChartsProps) {
                 contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', borderRadius: '8px', fontSize: '12px' }}
                 cursor={{ fill: 'rgba(255, 255, 255, 0.05)' }}
               />
-              <Bar dataKey="count" fill="#3b82f6" radius={[4, 4, 0, 0]} />
+              <Bar isAnimationActive={false} dataKey="count" fill="#3b82f6" radius={[4, 4, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
         </div>
@@ -64,6 +64,7 @@ export function AnalyticsCharts({ summary }: AnalyticsChartsProps) {
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
                 <Pie
+                  isAnimationActive={false}
                   data={actionPieData}
                   cx="50%"
                   cy="50%"
